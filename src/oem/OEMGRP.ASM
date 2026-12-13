@@ -753,72 +753,136 @@ OGCHR4:	CALL	OGNEXT
 	POP	AX
 	RET
 
-; OGRDCH: AL = the character at column DH, row DL: the one whose glyph is
-; set where the pixels are not the text background; a space if the cell
-; is blank or none matches.
+; OGRDCH: AX = the character at column DH, row DL (AH = 0): the one whose
+; glyph is set where the cell's pixels are not of one colour, or are
+; (reverse video); a space if the cell is blank or none matches. The
+; colour is the text background if the cell has it, else, if the cell is
+; not all one colour, its first pixel's: so text in any two colours is
+; read, whatever the text colours are now. A cell all of a colour not the
+; background is read as the block character, if the font has one.
 OGRDCH:	PUSH	BX
 	PUSH	CX
 	PUSH	DX
 	PUSH	SI
 	PUSH	DI
-	PUSH	ES
 	CALL	OGCELL
-	MOV	SI,AX
-	CALL	OGTXPT
-	MOV	DL,AL		; the background's pattern
-	MOV	AX,VSEG
+	MOV	OGRDCS,AX
+	MOV	AL,OGBG
+	CALL	OGREL
+	CMP	BH,0FFH
+	JNE	OGRDC2		; the background is there
+	PUSH	ES
+	MOV	AX,VSEG		; else its first pixel's colour
 	MOV	ES,AX
-	MOV	DI,OFFSET OGPATB
+	MOV	SI,OGRDCS
+	MOV	AL,ES:[SI]
+	POP	ES
+	MOV	CL,8
+	SUB	CL,OGBPP
+	SHR	AL,CL
+	CALL	OGREL
+	OR	BL,BL
+	JNZ	OGRDC2
+	MOV	AL,OGBG		; all one colour: against the background
+	CALL	OGREL
+OGRDC2:	CALL	OGMTCH
+	JNC	OGRDC9
+	MOV	SI,OFFSET OGPATB	; reverse video
 	MOV	CX,8
-	XOR	DH,DH		; any pixel not background
-OGRDC1:	MOV	AL,ES:[SI]
-	MOV	AH,ES:[SI+1]
-	XCHG	SI,DI
-	CALL	OGNEXT
-	XCHG	SI,DI
-	XOR	AL,DL
-	MOV	BL,AL		; SCREEN 2: as it is
-	CMP	OGBPP,2
-	JNE	OGRDC4
-	XOR	AH,DL		; SCREEN 1: a bit for each pixel not 0
-	XCHG	AH,AL		; AX = the eight pixels, left in the high bits
-	PUSH	CX
-	MOV	CX,8
-OGRDC2:	SHL	BL,1
-	TEST	AH,0C0H
-	JZ	OGRDC3
-	OR	BL,1
-OGRDC3:	SHL	AX,1
-	SHL	AX,1
-	LOOP	OGRDC2
-	POP	CX
-OGRDC4:	MOV	[DI],BL
-	INC	DI
-	OR	DH,BL
-	LOOP	OGRDC1
-	MOV	AL,' '
-	OR	DH,DH
-	JZ	OGRDC9		; blank
-	PUSH	DS
-	POP	ES		; ES = DSEG
-	XOR	AL,AL
-OGRDC5:	CALL	OGGLYF
-	MOV	SI,OFFSET OGGLY
-	MOV	DI,OFFSET OGPATB
-	MOV	CX,8
-	CLD
-	REPE	CMPSB
-	JE	OGRDC9
-	INC	AL
-	JNZ	OGRDC5
+OGRDC3:	NOT	BYTE PTR [SI]
+	INC	SI
+	LOOP	OGRDC3
+	NOT	BX
+	XCHG	BH,BL
+	CALL	OGMTCH
+	JNC	OGRDC9
 	MOV	AL,' '		; none
-OGRDC9:	POP	ES
+OGRDC9:	XOR	AH,AH		; SCRINP's result is AX
 	POP	DI
 	POP	SI
 	POP	DX
 	POP	CX
 	POP	BX
 	RET
+
+; OGREL: OGPATB = the cell at OGRDCS as a glyph, a bit set for each pixel
+; not of colour AL. BL = its rows ORed, BH = ANDed.
+OGREL:	PUSH	AX
+	PUSH	CX
+	PUSH	DX
+	PUSH	SI
+	PUSH	DI
+	PUSH	ES
+	CALL	OGPATN
+	MOV	DL,AL		; the colour's pattern
+	MOV	AX,VSEG
+	MOV	ES,AX
+	MOV	SI,OGRDCS
+	MOV	DI,OFFSET OGPATB
+	MOV	CX,8
+	XOR	BL,BL
+	MOV	BH,0FFH
+OGREL1:	MOV	AL,ES:[SI]
+	MOV	AH,ES:[SI+1]
+	XCHG	SI,DI
+	CALL	OGNEXT
+	XCHG	SI,DI
+	XOR	AL,DL
+	MOV	DH,AL		; SCREEN 2: as it is
+	CMP	OGBPP,2
+	JNE	OGREL4
+	XOR	AH,DL		; SCREEN 1: a bit for each pixel not 0
+	XCHG	AH,AL		; AX = the eight pixels, left in the high bits
+	PUSH	CX
+	MOV	CX,8
+OGREL2:	SHL	DH,1
+	TEST	AH,0C0H
+	JZ	OGREL3
+	OR	DH,1
+OGREL3:	SHL	AX,1
+	SHL	AX,1
+	LOOP	OGREL2
+	POP	CX
+OGREL4:	MOV	[DI],DH
+	INC	DI
+	OR	BL,DH
+	AND	BH,DH
+	LOOP	OGREL1
+	POP	ES
+	POP	DI
+	POP	SI
+	POP	DX
+	POP	CX
+	POP	AX
+	RET
+
+; OGMTCH: carry clear and AL = the character whose glyph is OGPATB, or a
+; space if it is blank (BL = 0, OGPATB's rows ORed); carry set if none.
+OGMTCH:	MOV	AL,' '
+	OR	BL,BL
+	JZ	OGMTC9		; carry clear
+	PUSH	CX
+	PUSH	SI
+	PUSH	DI
+	PUSH	ES
+	PUSH	DS
+	POP	ES		; ES = DSEG
+	XOR	AL,AL
+OGMTC1:	CALL	OGGLYF
+	MOV	SI,OFFSET OGGLY
+	MOV	DI,OFFSET OGPATB
+	MOV	CX,8
+	CLD
+	REPE	CMPSB
+	JE	OGMTC8		; carry clear
+	INC	AL
+	JNZ	OGMTC1
+	STC
+OGMTC8:	POP	ES
+	POP	DI
+	POP	SI
+	POP	CX
+OGMTC9:	RET
 
 ; OGSCRL: copy CL rows of CH character cells from column AH, row AL to
 ; column BH, row BL, both on the screen. Like memmove: pixel rows are
@@ -1082,6 +1146,7 @@ OGFNT0	DW	0,0		; 8x8 font, characters 0-127
 OGFNT1	DW	0,0		; and 128-255, or 0:0
 OGGLY	DB	8 DUP (0)	; a glyph
 OGPATB	DB	8 DUP (0)	; a cell's pixels, as a glyph
+OGRDCS	DW	0		; OGRDCH: the cell's offset
 OGSRCY	DW	0		; OGSCRL: the source's Y
 OGDSTC	DW	0		; and the destination cell
 OGPUTA	DB	0		; PUT's action
