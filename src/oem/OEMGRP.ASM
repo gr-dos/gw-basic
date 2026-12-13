@@ -12,6 +12,8 @@
 ; safe in case a caller skips the check: each returns at once, keeping
 ; every register its callers rely on.
 
+	.8086			; the assembler refuses later instructions
+
 CSEG	SEGMENT PUBLIC 'CODESG'
 	ASSUME	CS:CSEG, DS:DSEG
 

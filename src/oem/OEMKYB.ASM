@@ -15,6 +15,8 @@
 ; Keys are seen by POLLEV between statements, so Ctrl-Break stops a running
 ; program.
 
+	.8086			; the assembler refuses later instructions
+
 CSEG	SEGMENT PUBLIC 'CODESG'
 	ASSUME	CS:CSEG, DS:DSEG
 

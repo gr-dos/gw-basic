@@ -17,6 +17,8 @@
 COLS	EQU	80
 ROWS	EQU	25
 
+	.8086			; the assembler refuses later instructions
+
 CSEG	SEGMENT PUBLIC 'CODESG'
 	ASSUME	CS:CSEG, DS:DSEG
 

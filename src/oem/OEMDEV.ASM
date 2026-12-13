@@ -16,6 +16,8 @@
 ;   RDPEN: no pen (BX = 0). RDSTIK: "Illegal function call". RDTRIG: not
 ;     pressed.
 
+	.8086			; the assembler refuses later instructions
+
 CSEG	SEGMENT PUBLIC 'CODESG'
 	ASSUME	CS:CSEG
 

@@ -5,6 +5,8 @@
 ; ITSA86.ASM, GWMAIN.ASM and GIODSK.ASM (docs/oem-interface.md); no OEM
 ; code was copied.
 
+	.8086			; the assembler refuses later instructions
+
 CSEG	SEGMENT PUBLIC 'CODESG'
 	ASSUME	CS:CSEG
 
