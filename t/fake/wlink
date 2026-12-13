@@ -1,10 +1,14 @@
 #!/usr/bin/env perl
 #
-# Stand-in for wlink in tests of scripts/link-compare. It reads the
-# response file, and writes the named executable as the concatenation of
-# the listed objects, so the "executable" changes whenever an object does.
+# Stand-in for wlink in tests of scripts/link-compare and
+# scripts/link-gwbasic. It reads the response file, and writes the named
+# executable as the concatenation of the listed objects, so the
+# "executable" changes whenever an object does. A map named by
+# "option ... map=NAME" gets a copy of the response file, so a test can see
+# the directives.
 #
-#   FAKE_WLINK_FAIL=1   print an error and exit 1
+#   FAKE_WLINK_FAIL=1     print an error and exit 1
+#   FAKE_WLINK_SAY=TEXT   print TEXT (a warning, say) and succeed
 
 use 5.042;
 use warnings;
@@ -14,11 +18,15 @@ if($ENV{FAKE_WLINK_FAIL}) {
   say 'Error! E2028: FOO is an undefined reference';
   exit 1;
 }
+say $ENV{FAKE_WLINK_SAY} if $ENV{FAKE_WLINK_SAY};
 
 open my $fh, '<', $rsp or die "$rsp: $!";
-my ($name, @files);
+my ($name, $map, @files);
+my $directives = '';
 while(<$fh>) {
+  $directives .= $_;
   $name = $1 if /^name (\S+)/;
+  $map = $1 if /^option .*\bmap=([^,\s]+)/;
   push @files, $1 if /^file (\S+)/;
 }
 my $exe = '';
@@ -30,3 +38,8 @@ for my $f (@files) {
 open my $out, '>:raw', $name or die "$name: $!";
 print $out $exe;
 close $out or die;
+if(defined $map) {
+  open my $m, '>', $map or die "$map: $!";
+  print $m $directives;
+  close $m or die;
+}
