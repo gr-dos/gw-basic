@@ -7,9 +7,8 @@ use lib "$FindBin::Bin/lib";
 use File::Basename qw( basename );
 use DosVM;
 use GrDos qw( test_floppy hd_image save_screen @HD_CHS );
-use Harness qw( run_bat results $DONE );
+use Harness qw( run_bat run_id watch );
 use OutDir qw( reset_outdir );
-use Time::HiRes qw( sleep time );
 
 # ABSTRACT: Run .BAS tests under GR-DOS in QEMU; results come back on COM1
 
@@ -21,24 +20,28 @@ use Time::HiRes qw( sleep time );
 
 The harness of docs/DESIGN.md. Each F<NAME.BAS> in TESTDIR is a test: it
 writes F<RESULT.TXT> and ends with C<SYSTEM>, and F<NAME.OUT> is what the
-file must hold (LF line ends here; CR LF in DOS).
+file must hold, as text (LF line ends here; CR LF in DOS). The files in a
+directory F<NAME/>, if there is one, are its fixtures.
 
 QEMU boots a test-only copy of GR-DOS's pinned floppy as A:
 (C<test_floppy>), whose F<AUTOEXEC.BAT> runs F<C:\RUN.BAT>. C: is a hard
-disk image (C<hd_image>) holding GWBASIC.EXE, the tests, with CR LF line
-ends, and F<RUN.BAT> (C<scripts/lib/Harness.pm>), which runs each test and
-sends its result file to COM1 through DOS. Nobody types while the tests
-pass: the run is over when C<GWB-DONE> arrives on COM1. A test that has
-not reported 20 seconds after C<GWB-START> fails as hung: its screen is
-saved as F<NAME-hung.txt>, and Ctrl-C and C<SYSTEM> are typed so that
-F<RUN.BAT> goes on. The whole run has a limit too, 60 seconds and 40 a
-test.
+disk image (C<hd_image>) holding GWBASIC.EXE, F<RUN.BAT>
+(C<scripts/lib/Harness.pm>), and for each test a directory F<C:\T\NAME>
+with F<NAME.BAS>, with CR LF line ends, and its fixtures, read-only.
+F<RUN.BAT> runs each test in its directory and sends its result file to
+COM1 through DOS, between markers that hold this run's id. Nobody types
+while the tests pass: the run is over when the C<DONE> marker arrives on
+COM1. A test that has not reported 20 seconds after its C<START> fails as
+hung: its screen is saved as F<NAME-hung.txt>, and it is stopped, with
+Ctrl-C and C<SYSTEM>, so that F<RUN.BAT> goes on; if that cannot be done
+safely, the run stops (C<watch> in F<Harness.pm>). The whole run has a
+limit too, 60 seconds and 40 a test.
 
 Then each result must match its F<.OUT> exactly. OUTDIR gets the COM1 log
 (F<serial.log>), each result (F<NAME.txt>), the last screen
 (F<screen.txt>) and QEMU's messages (F<qemu.log>). It fails if any test
-fails, hung or never reported, or C<GWB-DONE> never came. Needs
-C<qemu-system-i386> and mtools.
+fails, hung, could not remove an old F<RESULT.TXT> or never reported, or
+the run stopped before C<DONE>. Needs C<qemu-system-i386> and mtools.
 
 =cut
 
@@ -52,7 +55,7 @@ for my $n (@names) {
   -f "$tests/$n.OUT" or die "$tests/$n.OUT: not found\n";
 }
 $out = reset_outdir($out, 'run-tests');
-my $TEST_SECS = 20;    # a test's time from GWB-START to its result
+my $TEST_SECS = 20;    # a test's time from its START to its result
 
 sub slurp ($path) {
   open my $fh, '<:raw', $path or die "$path: $!\n";
@@ -66,41 +69,39 @@ sub spew ($path, $data) {
   close $fh or die "$path: $!\n";
 }
 
-# C: holds GWBASIC.EXE, RUN.BAT and the tests as DOS text.
+# C: holds GWBASIC.EXE, RUN.BAT, and each test in C:\T\NAME: NAME.BAS as
+# DOS text, and its fixtures, read-only.
+my $id = run_id();
 mkdir "$out/c" or die "$out/c: $!\n";
-spew("$out/c/RUN.BAT", run_bat(@names));
-spew("$out/c/$_.BAS", slurp("$tests/$_.BAS") =~ s/\r?\n/\r\n/gr) for @names;
+spew("$out/c/RUN.BAT", run_bat($id, @names));
+my @files = ([ 'GWBASIC.EXE' => $exe ], [ 'RUN.BAT' => "$out/c/RUN.BAT" ]);
+for my $n (@names) {
+  spew("$out/c/$n.BAS", slurp("$tests/$n.BAS") =~ s/\r?\n/\r\n/gr);
+  push @files, [ "T/$n/$n.BAS" => "$out/c/$n.BAS" ];
+  for my $f (sort glob "$tests/$n/*") {
+    my $name = basename $f;
+    $name =~ /^[A-Z0-9_]{1,8}(\.[A-Z0-9_]{1,3})?\z/ && -f $f or die "$f: not an 8.3 upper-case file\n";
+    push @files, [ "T/$n/$name" => $f, readonly => 1 ];
+  }
+}
 my $floppy = test_floppy("$out/a.img", 'C:\RUN');
-my $hd = hd_image("$out/c.img", [ 'GWBASIC.EXE' => $exe ], map { [ basename($_) => $_ ] } "$out/c/RUN.BAT",
-  map { "$out/c/$_.BAS" } @names);
+my $hd = hd_image("$out/c.img", @files);
 
 my $serial = "$out/serial.log";
 my $vm = DosVM->new(dir => $out, floppy_a => $floppy, hd => $hd, hd_chs => \@HD_CHS, serial => $serial);
-my $limit = 60 + 2 * $TEST_SECS * @names;
-my $end = time + $limit;
-my ($r, %hung, $current, $since);
-while(1) {
-  sleep 0.5;
-  $r = results(-f $serial ? slurp($serial) : '', @names);
-  last if $r->{done} || time > $end;
-  my $running = $r->{running} // '';
-  ($current, $since) = ($running, time) if $running ne ($current // '');
-  # A test that does not end: stop it and type SYSTEM, so the rest run.
-  if($running && !$hung{$running} && time - $since > $TEST_SECS) {
-    $hung{$running} = 1;
-    save_screen($out, "$running-hung.txt", eval { $vm->screen } // "(no screen: $@)");
-    last unless eval { $vm->press('ctrl', 'c'); sleep 1; $vm->type("SYSTEM\n"); 1 };
-  }
-}
+my $w = watch(vm => $vm, read => sub { -f $serial ? slurp($serial) : '' }, id => $id, names => \@names,
+  test_secs => $TEST_SECS, limit => 60 + 2 * $TEST_SECS * @names, save => sub { save_screen($out, @_) });
 save_screen($out, 'screen.txt', eval { $vm->screen } // "(no screen: $@)");
 $vm->stop;
 
 my @fail;
+my $r = $w->{results};
 for my $n (@names) {
   my $r = $r->{tests}{$n};
-  if($hung{$n}) { push @fail, "$n: did not end within $TEST_SECS s, stopped with Ctrl-C and SYSTEM (see $out/$n-hung.txt)" }
+  if($w->{hung}{$n}) { push @fail, "$n: did not end within $TEST_SECS s, and was stopped (see $out/$n-hung.txt)" }
   elsif(!$r) { push @fail, "$n: never reported" }
   elsif($r->{missing}) { push @fail, "$n: wrote no RESULT.TXT" }
+  elsif($r->{stale}) { push @fail, "$n: could not remove an old RESULT.TXT, so did not run" }
   else {
     spew("$out/$n.txt", $r->{text});
     my $want = slurp("$tests/$n.OUT");
@@ -111,9 +112,9 @@ for my $n (@names) {
     }
   }
 }
-push @fail, "no $DONE on COM1 within $limit s (see $out/screen.txt)" unless $r->{done};
-if(@fail) {
+if(@fail || $w->{stopped}) {
   say "FAIL $_" for @fail;
-  die sprintf "run-tests: %d of %d tests FAILED\n", scalar(grep { !/^no \Q$DONE\E/ } @fail), scalar @names;
+  say "FAIL the run stopped: $w->{stopped} (see $out/screen.txt)" if $w->{stopped};
+  die sprintf "run-tests: %d of %d tests FAILED\n", scalar @fail, scalar @names;
 }
 say "run-tests: all ", scalar @names, " tests passed (COM1 log in $serial)";
