@@ -36,6 +36,9 @@ subtest 'C: image' => sub {
   like scalar(qx{mdir -b -i $part ::T/B}), qr{^::/T/B/B\.TXT$}m, 'in a directory';
   like scalar(qx{mattrib -i $part ::T/B/B.TXT}), qr/^[^:]*R/, 'read-only';
   unlike scalar(qx{mattrib -i $part ::A.TXT}), qr/^[^:]*R/, 'others are not';
+  ok !eval { hd_image("$dir/d.img", [ 'T/A.TXT' => "$dir/x" ], [ 't/a.txt' => "$dir/x" ]); 1 }, 'a name twice';
+  like $@, qr{'t/a\.txt' twice}, 'says so';
+  ok !-e "$dir/d.img", 'before making anything';
 };
 
 done_testing;

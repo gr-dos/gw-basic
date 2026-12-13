@@ -37,7 +37,8 @@ line. It returns PATH.
 C<hd_image> makes a hard disk image at PATH, of geometry C<@HD_CHS>
 (about 20 MB), with one FAT16 partition holding FILES. Each is
 C<[DOSNAME =E<gt> LOCAL]>, or C<[DOSNAME =E<gt> LOCAL, readonly =E<gt> 1]>;
-DOSNAME may name directories, C<T/SMOKE/SMOKE.BAS>, which are made.
+DOSNAME may name directories, C<T/SMOKE/SMOKE.BAS>, which are made. It
+dies if two have the same DOSNAME.
 C<mbr> is its master boot record; the partition takes the whole disk
 from the second track. mformat formats it, then the boot sector's OEM
 name is made C<MSDOS4.0>: GR-DOS's IO.SYS, like MS-DOS 4.0's, trusts the
@@ -90,6 +91,8 @@ sub mbr () {
 }
 
 sub hd_image ($path, @files) {
+  my %seen;
+  $seen{ uc $_->[0] }++ and die "$path: '$_->[0]' twice\n" for @files;
   my ($c, $h, $s) = @HD_CHS;
   open my $fh, '>:raw', $path or die "$path: $!\n";
   print $fh mbr() or die;
