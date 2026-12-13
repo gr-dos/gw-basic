@@ -70,8 +70,8 @@ The MASM build exists only to prove the JWasm build correct. CI runs only the Li
 | --- | --- |
 | `upstream/` | Microsoft source at `edf82c2`, byte for byte, with its `LICENSE`; commit and tree hashes in `docs/provenance.md` |
 | `src/oem/` | Our OEM modules, MIT, with per-file headers |
-| `scripts/` | `prepare-tree`, `fetch-grdos`, `fetch-jwasm`, `fetch-watcom`, `tools-env`, `check-upstream`, `symbol-report`, `trial-link` (M0); `reference-build`, `link-compare`, `link-gwbasic`, `smoke-test`, `fetch-grdos-image` (M1a); `check-8086`, `run-tests` (later) |
-| `tests/` | `.BAS` corpus, golden output, and the DOS-side harness |
+| `scripts/` | `prepare-tree`, `fetch-grdos`, `fetch-jwasm`, `fetch-watcom`, `tools-env`, `check-upstream`, `symbol-report`, `trial-link` (M0); `reference-build`, `link-compare`, `link-gwbasic`, `smoke-test`, `oem-test`, `fetch-grdos-image` (M1a); `check-8086`, `run-tests` (later) |
+| `tests/` | `oem/`: DOS programs that test one OEM module (M1a); `.BAS` corpus, golden output, and the DOS-side harness (later) |
 | `docs/` | `provenance.md`, `symbols.md` (M0); `oem-interface.md` (M1a); feature matrix, dialect notes, `reference-build.sha256` (later) |
 | `Makefile` | `make` builds `build/GWBASIC.EXE`, `make check` runs both reproducibility checks, `make test` runs QEMU, `make dist` makes the zip |
 
@@ -179,7 +179,7 @@ The milestones follow GR-DOS's M0 to M2 sequence, then add the run, package and 
 - **The OEM layer.** `src/oem/` holds our OEM modules, written from the contracts in `docs/oem-interface.md`, which were worked out from Microsoft's callers alone; TK Chia's fork was not consulted. They provide an 80×25 text screen through video memory (CGA and MDA), the BIOS keyboard, and stubs for graphics, COM, printer, sound, pen and joystick. The stubs give BASIC's own error messages.
 - **The Linux build.** `make` links `build/GWBASIC.EXE` with `wlink` (`scripts/link-gwbasic`), in the order start-up needs: `GWDATA` first, `ITSA86` and `BIBOOT` last. Linking needed one more rule, `abs-extrn`, and `wlink`'s segment packing turned off.
 - **The reference build.** `make reference` assembles all 34 modules and ours with MASM 5.10, and links `GWBASIC.EXE` with LINK 3.65, under DOSBox-X. Two clean builds are identical, objects and executable. `make check-reference` shows that MASM's and JWasm's objects link to identical executables.
-- **The smoke test.** `make smoke` (and `make smoke-reference` for LINK's executable) boots the pinned GR-DOS floppy in QEMU, types `GWBASIC`, `PRINT 2+2` and `SYSTEM`, and reads each result from the screen in video memory. It tests the screen and keyboard routines directly; the COM1 harness above is still M1b's, for programs that run unattended.
+- **The smoke test.** `make smoke` (and `make smoke-reference` for LINK's executable) boots the pinned GR-DOS floppy in QEMU, types `GWBASIC`, `PRINT 2+2` and `SYSTEM`, and reads each result from the screen in video memory. `make oem-test` tests the OEM layer more widely the same way. It runs `SCROLL` against a reference copy (`tests/oem/SCROLLT.ASM`), then a program with `LIST` and `RUN`, scrolling, editing keys, `COLOR` and `SCREEN()`, Ctrl-C, the errors for what the layer lacks, and the cursor `SYSTEM` leaves. Both test the screen and keyboard routines directly; the COM1 harness above is still M1b's, for programs that run unattended.
 
 ## Decisions
 

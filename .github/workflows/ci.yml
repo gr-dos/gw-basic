@@ -2,7 +2,7 @@
 # is byte-for-byte microsoft/GW-BASIC, every module assembles with GR-DOS's
 # JWasm, and docs/symbols.md is current and agrees with a trial link. Then
 # build GWBASIC.EXE and run the M1a smoke test: under GR-DOS in QEMU it
-# reaches Ok and runs PRINT 2+2.
+# reaches Ok and runs PRINT 2+2. Last, the OEM layer's own tests.
 
 name: ci
 
@@ -55,10 +55,13 @@ jobs:
       - name: Smoke test
         run: make smoke
 
-      - name: Smoke test screens
+      - name: OEM tests
+        run: make oem-test
+
+      - name: Screens
         if: always()
         run: |
-          for f in build/smoke/*.txt; do
+          for f in build/smoke/*.txt build/oem-test/*.txt; do
             [ -f "$f" ] && { echo "== $f"; cat "$f"; }
           done
           true

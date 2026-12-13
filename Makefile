@@ -8,6 +8,8 @@
 #                        docs/symbols.md, and link build/GWBASIC.EXE
 #   make smoke           start build/GWBASIC.EXE under GR-DOS in QEMU and run
 #                        PRINT 2+2 (needs qemu-system-i386 and mtools)
+#   make oem-test        test the OEM layer's screen, editor and keyboard
+#                        there too (scripts/oem-test)
 #   make check           run the tests in t/; check upstream/, that the prepared
 #                        tree matches t/golden/, and that docs/symbols.md is
 #                        current and agrees with a trial link
@@ -25,11 +27,12 @@ SRC      := build/src
 OBJ      := build/analysis
 OEMOBJ   := build/oem
 EXE      := build/GWBASIC.EXE
+DOSTESTS := build/tests
 MASM     := build/masm
 TOOLS    := build/tools.env
 JWFLAGS  := -q -Zm -Zj -fpc
 
-.PHONY: all prepare analysis symbols gwbasic smoke check test check-upstream \
+.PHONY: all prepare analysis symbols gwbasic smoke oem-test check test check-upstream \
         check-prepare check-symbols golden reference check-reference \
         smoke-reference clean FORCE
 
@@ -79,6 +82,16 @@ $(EXE): $(OBJ)/.stamp $(OEMOBJ)/.stamp scripts/link-gwbasic scripts/lib/link-ord
 # The M1a gate: GW-BASIC reaches Ok under GR-DOS and runs PRINT 2+2.
 smoke: $(EXE)
 	scripts/smoke-test $(EXE) build/smoke
+
+# tests/oem/: DOS programs that test one of our OEM modules, linked with it.
+$(DOSTESTS)/SCROLLT.EXE: tests/oem/SCROLLT.ASM $(OEMOBJ)/.stamp $(TOOLS)
+	mkdir -p $(DOSTESTS)
+	. ./$(TOOLS) && env -u JWASM "$$JWASM_EXE" $(JWFLAGS) -Fo$(DOSTESTS)/SCROLLT.OBJ $<
+	. ./$(TOOLS) && "$$WATCOM/binl64/wlink" option quiet format dos name $@ \
+	  file $(DOSTESTS)/SCROLLT.OBJ file $(OEMOBJ)/OEMSCN.OBJ option packcode=0 option packdata=0
+
+oem-test: $(EXE) $(DOSTESTS)/SCROLLT.EXE
+	scripts/oem-test $(EXE) $(DOSTESTS)/SCROLLT.EXE build/oem-test
 
 symbols: docs/symbols.md
 
@@ -139,4 +152,4 @@ smoke-reference: reference
 clean:
 	rm -rf $(SRC) $(OBJ) $(OEMOBJ) $(MASM) $(TOOLS) build/symbols.md build/*-undefined.txt \
 	  build/prepared.sha256 build/link-compare $(EXE) build/GWBASIC.MAP build/smoke \
-	  build/smoke-masm
+	  build/smoke-masm $(DOSTESTS) build/oem-test

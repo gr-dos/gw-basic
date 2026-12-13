@@ -27,10 +27,12 @@ make          # prepare build/src, assemble all 34 modules and src/oem,
 make check    # tests pass; upstream/ is unmodified; build/src matches t/golden/;
               # docs/symbols.md is current and agrees with a trial link
 make smoke    # boot GR-DOS in QEMU, start GWBASIC.EXE, run PRINT 2+2
+make oem-test # there too, test the screen, editor and keyboard: SCROLL,
+              # LIST/RUN, scrolling, editing keys, COLOR, Ctrl-C, SYSTEM
 ```
 
-`make smoke` also needs `qemu-system-i386` and mtools. It downloads GR-DOS's
-360 KB boot floppy from the pinned release.
+`make smoke` and `make oem-test` also need `qemu-system-i386` and mtools.
+They download GR-DOS's 360 KB boot floppy from the pinned release.
 
 The reference build runs MASM 5.10 and LINK 3.65 from MS-DOS 4.00 under
 DOSBox-X. It needs `dosbox-x` and runs locally only, never in CI:
