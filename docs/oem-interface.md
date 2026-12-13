@@ -61,7 +61,7 @@ A one-byte CR ends the input line (SCNEDT.ASM:180-181). ESC is never passed as a
 | `POLLEV` | — | ZF = 0: poll keys, pen, joystick, COM | Called before every statement (GWSTS.ASM:996-1016), by `CHKINT`, which saves no register around it, so it must keep them all. Returning ZF = 0 when a key is waiting lets Ctrl-Break stop a program |
 | `INKMAP`, `INFMAP` | a key as from `KEYINP`, with its flags | ZF = 1: drop; CF = 1: two bytes AH, AL; else AL | What `INKEY$` and `INPUT$` return (GIOKYB.ASM:238, 821) |
 | `MAPSUP` | AL = letter of an Alt-letter key (80h, letter) | CH = keyword number; 0: none | Only reached if `KEYINP` makes such keys (GIOKYB.ASM:642) |
-| `CSRDSP` | AL = cursor: 0 off, 1 insert, 2 overwrite, 3 `LOCATE`'s | — | Keeps all but AX (GIOKYB.ASM:874). DX is not reliable on every path, so the position is read from `CSRY`, `CSRX` *(inferred)* |
+| `CSRDSP` | AL = cursor: 0 off, 1 insert, 2 overwrite, 3 `LOCATE`'s | — | Keeps all but AX (GIOKYB.ASM:874). DX is not reliable on every path, so the position is read from `CSRY`, `CSRX` *(inferred)*. The editor calls it again before it changes the screen, but the screen routines may not rely on that: in a graphics mode, where this build draws the cursor itself, they take it away first |
 
 ## Start-up, exit, memory (OEMINI)
 
@@ -94,18 +94,24 @@ The graphics routines work on one "current point" C, kept by the OEM in 3 bytes:
 | `PIXSIZ` | — | AL = bits per pixel, 0: none. Keeps BX |
 | `GRPSIZ` | — | CX = largest X, DX = largest Y |
 | `SETATR` | AL = attribute | CF = 1: illegal |
-| `SCALXY` | CX = X, DX = Y | clipped; CF = 0: the point was off the screen |
-| `MAPXYC` | CX, DX = point | C = that point |
+| `SCALXY` | CX = X, DX = Y, signed | each moved onto the screen by itself; CF = 1: the point was on it already, CF = 0: it was moved. `PSET` sets nothing and `POINT` returns -1 on CF = 0 (GENGRP.ASM:176-177, 206). `LINE` moves both ends without real clipping ("cheaty scaling", GENGRP.ASM:438), so a line off the screen changes slope |
+| `MAPXYC` | CX, DX = point | C = that point. Keeps CX, DX |
 | `FETCHC`, `STOREC` | (STOREC) AL = mask, BX = address | (FETCHC) the same. Keep CX, DX |
 | `SETC`, `READC` | — | set C to the attribute; (READC) AL = its attribute. `SETC` keeps CX, DX (the line loop, GWSTS.ASM:484-494) |
 | `NSETCX` | BX = count | set that many points rightwards from C |
 | `UPC`, `DOWNC`, `LEFTC`, `RIGHTC` | — | move C one point. Keep CX, DX |
 | `TUPC`, `TDOWNC` | — | CF = 1: at the edge, not moved |
 | `PNTINI` | AL = border attribute | CF = 1: illegal |
-| `SCANL`, `SCANR` | (SCANR) DX = border points to skip | BX = points painted, CL = 0 if none were newly painted (ADVGRP.ASM:147-298) |
-| `GTASPC` | — | BX = aspect ratio, DX = its inverse, 8.8 fixed point |
-| `PGINIT`, `NREAD`, `NWRITE` | `GET` / `PUT` set-up and one row each | ADVGRP.ASM:1030-1048 |
+| `SCANR` | C = start, DX = border points it may skip | Skips border points from C, counting DX down; if DX reaches 0 or the right edge, BX = 0. Otherwise sets `CSAVEA`, `CSAVEM` (BASIC's, GWRAM.ASM) to the first point that is not border, paints from there up to the next border point or the edge, and returns BX = points painted, DX = what is left of the count, CL = 0 if none changed; C is the border point after them, or the last at the edge (ADVGRP.ASM:147-298) *(inferred from the callers)* |
+| `SCANL` | C = the start of a run `SCANR` painted | Paints leftwards from the point before C up to a border point or the edge. BX = points painted, CL = 0 if none changed; C is the leftmost painted |
+| `GTASPC` | — | BX = a pixel's width over its height on a 4:3 screen, DX = its inverse, both in 256ths. `CIRCLE`'s default aspect (ADVGRP.ASM:515). `DRAW` scales moves turned by `A` with it, and loops on DX's high byte, so that must be at least 1 (ADVGRP.ASM:1208-1240) |
+| `PGINIT` | C = top left; CF = 0: `GET`, CF = 1: `PUT` with AL = 0 `OR`, 1 `AND`, 2 `PRESET`, 3 `PSET`, 4 `XOR`; CX = bits a row (points × bits per pixel); BX = the array's data | BASIC has already checked the area is on the screen (`CHKRNG`) and the array is big enough, and keeps the width and height in the array's first 4 bytes itself (ADVGRP.ASM:880-1048) |
+| `NREAD`, `NWRITE` | — | One row from C, rightwards, to or from the array: points packed from each byte's high bits, each row starting a new byte. C must be left at the row's start: BASIC calls `DOWNC` between rows (ADVGRP.ASM:1039-1048) |
+
+`GETFBC` with CF = 1 gives the default colours for `PSET` (AL) and `PRESET` (BL), and `CLEAR`, `NEW` and `RUN` pass its AL to `SETATR` (GENGRP.ASM:163-169, 541-565). The `SCREEN` statement only calls `SCRSTT`: the OEM switches the mode, and with it the screen editor's width (`SCNSWI`, `SCNCLR`), the key line's layout (`FKYFMT`), and how text is drawn.
 
 ## This build
 
-`src/oem/` implements an 80×25 text screen through video memory (CGA at B800h, MDA at B000h), the BIOS keyboard, and stubs for the rest: no graphics, COM ports, printers, sound, light pen or joystick yet. The stubs answer as described above, so programs that use those features get BASIC's own error messages.
+`src/oem/` implements an 80×25 text screen through video memory (CGA at B800h, MDA at B000h), the CGA's graphics modes, the BIOS keyboard, and stubs for the rest: no COM ports, printers, sound, light pen or joystick yet. The stubs answer as described above, so programs that use those features get BASIC's own error messages.
+
+Graphics follow the IBM PC's: `SCREEN 1` is 320×200 in 4 colours (BIOS mode 4, or 5 if the second parameter, burst, is given and not 0), `SCREEN 2` 640×200 in 2 (mode 6), and `SCREEN 0` 80×25 text. They need a CGA or later; on an MDA, `SCREEN 1` and `2` are illegal, as are pages other than 0. Text in a graphics mode is drawn from the BIOS's 8×8 font (INT 43h's vector on an EGA or later, else F000:FA6E, and INT 1Fh's for characters 128-255), 40 columns in `SCREEN 1` and 80 in `SCREEN 2`, and read back for the editor and `SCREEN()` by matching the font; the cursor is drawn by exclusive-or. `WIDTH` accepts only the mode's own width. In `SCREEN 1`, `COLOR background,palette` sets the background (0-15) and the palette (even: green, red, brown; odd: cyan, magenta, white) through INT 10h AH=0Bh; `SCREEN 2` has no `COLOR`. The default colours are 3 and 0 in `SCREEN 1`, 1 and 0 in `SCREEN 2`. The OEM keeps the BIOS's copy of the colour select register at 0040:0066 up to date, as the IBM PC BIOS does and SeaBIOS does not, so a saved screen shows its colours. `SYSTEM` from a graphics mode returns to 80×25 text.
