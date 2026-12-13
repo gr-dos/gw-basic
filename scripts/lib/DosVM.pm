@@ -61,6 +61,10 @@ unshifted and capitals with Shift; "\n" is Enter.
 Presses the named keys together and releases them, as QEMU names them
 (qcodes): C<press('ctrl', 'c')>, C<press('backspace')>.
 
+=item C<exited>
+
+True once QEMU has exited, by itself or by C<stop>.
+
 =back
 
 Each C<send-key> gives QEMU an explicit hold time, C<key_hold> seconds
@@ -203,6 +207,15 @@ sub press ($self, @keys) {
   my $hold = int($self->{key_hold} * 1000 + 0.5);
   $self->qmp('send-key', 'hold-time' => $hold, keys => [ map { { type => 'qcode', data => $_ } } @keys ]);
   sleep $self->{key_hold} * (2 * @keys + 1) + $self->{key_gap};
+}
+
+# Whether QEMU has exited (or been stopped).
+sub exited ($self) {
+  return 1 unless $live{ $self->{pid} };
+  local $?;
+  return 0 unless waitpid($self->{pid}, WNOHANG) == $self->{pid};
+  delete $live{ $self->{pid} };
+  return 1;
 }
 
 # Kill QEMU and reap it. Safe to call more than once.

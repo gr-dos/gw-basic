@@ -10,6 +10,8 @@
 #   FAKE_QEMU=silent      accept the connection, never send the greeting
 #   FAKE_QEMU=mute        greet and answer qmp_capabilities, then go silent
 #   FAKE_QEMU=hang-up     greet and answer qmp_capabilities, then close
+#   FAKE_QEMU=exit        greet and answer qmp_capabilities, then exit
+#                         after a second
 #
 # Silent, it sleeps until it is killed: a test can check it was.
 
@@ -33,6 +35,11 @@ my $json = JSON::PP->new->canonical;
 my $commands = 0;
 while(my $line = <$c>) {
   my $req = $json->decode($line);
+  if($commands == 0 && $mode eq 'exit') {
+    print $c qq({"return": {}}\n);
+    sleep 1;
+    exit 0;
+  }
   if(++$commands > 1) {
     exit 0 if $mode eq 'hang-up';
     sleep while $mode eq 'mute';

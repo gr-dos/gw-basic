@@ -84,9 +84,21 @@ subtest 'no reply to a command' => sub {
 subtest 'qemu hangs up' => sub {
   my ($vm, $err, $pid) = start(FAKE_QEMU => 'hang-up');
   ok $vm, 'started' or return diag $err;
+  ok !$vm->exited, 'running';
   ok !eval { $vm->type('a'); 1 }, 'send-key fails';
+  ok $vm->exited, 'exited';
   like $@, qr/^qemu closed qmp during qmp send-key/, 'says why';
   ok gone($pid), 'qemu reaped';
+};
+
+subtest 'qemu exits by itself' => sub {
+  my ($vm, $err, $pid) = start(FAKE_QEMU => 'exit');
+  ok $vm, 'started' or return diag $err;
+  ok !$vm->exited, 'running';
+  my $t = time;
+  sleep 0.1 until $vm->exited || time - $t > 5;
+  ok $vm->exited, 'then exited';
+  ok gone($pid), 'and reaped';
 };
 
 subtest 'exit status kept' => sub {
