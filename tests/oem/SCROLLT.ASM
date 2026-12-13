@@ -26,6 +26,9 @@ STACK	ENDS
 
 DSEG	SEGMENT PUBLIC 'DATASG'
 	EXTRN	OSVSEG:WORD
+	PUBLIC	OGFG, OGBG
+OGFG	DB	?		; OEMGRP's text colours, for OEMSCN
+OGBG	DB	?
 
 ; Each case: source column, row; destination column, row; columns, rows;
 ; 1 if SCROLL must copy, 0 if it must change nothing.
@@ -90,10 +93,19 @@ CSEG	SEGMENT PUBLIC 'CODESG'
 
 	EXTRN	SCROLL:NEAR
 	PUBLIC	SCNSWI, SCNCLR
+	PUBLIC	OGINIT, OGCHR, OGRDCH, OGSCRL, OGCLRL, OGCLS, OGCOFF
 
-; OEMSCN calls these from OSINIT and CLRSCN, which this test does not call.
+; OEMSCN calls these from OSINIT and CLRSCN, which this test does not call,
+; and OEMGRP's in graphics modes, which it never sets.
 SCNSWI:
-SCNCLR:	RET
+SCNCLR:
+OGINIT:
+OGCHR:
+OGRDCH:
+OGSCRL:
+OGCLRL:
+OGCLS:
+OGCOFF:	RET
 
 START:	MOV	AX,DSEG
 	MOV	DS,AX

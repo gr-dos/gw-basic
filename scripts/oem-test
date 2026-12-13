@@ -12,21 +12,25 @@ use Time::HiRes qw( sleep );
 
 =head1 SYNOPSIS
 
- scripts/oem-test GWBASIC.EXE SCROLLT.EXE OUTDIR
-   (e.g. build/GWBASIC.EXE build/tests/SCROLLT.EXE build/oem-test)
+ scripts/oem-test GWBASIC.EXE SCROLLT.EXE GRPT.EXE OUTDIR
+   (e.g. build/GWBASIC.EXE build/tests/SCROLLT.EXE build/tests/GRPT.EXE build/oem-test)
 
 =head1 DESCRIPTION
 
 Tests what the OEM layer (F<src/oem/>) does, more widely than
 C<scripts/smoke-test>, and still not the whole language (that is M3's
-corpus). Under GR-DOS in QEMU, with GWBASIC.EXE and SCROLLT.EXE on drive
-B: (C<scripts/lib/GrDos.pm>), typing at the keyboard and reading the
-screen, it runs these cases in order:
+corpus). Under GR-DOS in QEMU, with GWBASIC.EXE, SCROLLT.EXE and GRPT.EXE
+on drive B: (C<scripts/lib/GrDos.pm>), typing at the keyboard and reading
+the screen, it runs these cases in order:
 
 =over 4
 
 =item * SCROLL: SCROLLT.EXE (F<tests/oem/SCROLLT.ASM>), at the DOS prompt,
 must report no failures;
+
+=item * text in the graphics modes: GRPT.EXE (F<tests/oem/GRPT.ASM>),
+SCROLL, the cursor and characters read back in SCREEN 1 and 2, must
+report no failures;
 
 =item * a numbered program, C<LIST> and C<RUN>, with C<FOR>/C<NEXT>;
 
@@ -43,8 +47,11 @@ video memory, and read back;
 
 =item * Ctrl-C to stop a running program;
 
-=item * the errors for the graphics, screen modes and COM ports the layer
-lacks;
+=item * the errors for graphics in text mode, and for the screen modes and
+COM ports the layer lacks;
+
+=item * C<SCREEN 1> and back to C<SCREEN 0>: the editor in 40 columns
+drawn as pixels, read back from the graphics screen, and then in text again;
 
 =item * C<SYSTEM>, which must return to DOS with the cursor shape DOS had.
 
@@ -59,12 +66,12 @@ C<qemu-system-i386> and mtools.
 
 =cut
 
-die "usage: $0 GWBASIC.EXE SCROLLT.EXE OUTDIR\n" unless @ARGV == 3;
-my ($exe, $scrollt, $out) = @ARGV;
--f $_ or die "$_: not found\n" for $exe, $scrollt;
+die "usage: $0 GWBASIC.EXE SCROLLT.EXE GRPT.EXE OUTDIR\n" unless @ARGV == 4;
+my ($exe, $scrollt, $grpt, $out) = @ARGV;
+-f $_ or die "$_: not found\n" for $exe, $scrollt, $grpt;
 $out = reset_outdir($out, 'oem-test');
 
-my $vm = boot_grdos($out, $exe, $scrollt);
+my $vm = boot_grdos($out, $exe, $scrollt, $grpt);
 my $keys = qr/^1LIST +2RUN\b.*0SCREEN$/;   # the function key line
 
 # Wait until the screen starts with LINES, exactly; return the screen.
@@ -89,6 +96,12 @@ my @cases = (
     $vm->type("B:\nSCROLLT\n");
     my $s = $vm->wait_for(qr/^SCROLLT: \d+ cases, \d+ failed$/m, 30);
     $s =~ /^SCROLLT: (\d+) cases, 0 failed$/m && $1 > 0 or die "SCROLLT failed:\n$s\n";
+    $s;
+  } ],
+  [ 'graphics-text' => sub {
+    $vm->type("GRPT\n");
+    my $s = $vm->wait_for(qr/^GRPT: \d+ cases, \d+ failed$/m, 60);
+    $s =~ /^GRPT: (\d+) cases, 0 failed$/m && $1 > 0 or die "GRPT failed:\n$s\n";
     $shape = $vm->peek(0x460, 2);
     $s;
   } ],
@@ -172,9 +185,18 @@ my @cases = (
   } ],
   [ 'modes-ports' => sub {
     cls();
-    my @cmd = ('SCREEN 1', 'WIDTH 40', 'COLOR 32', 'OPEN "COM1:" AS 1');
+    my @cmd = ('SCREEN 3', 'WIDTH 40', 'COLOR 32', 'OPEN "COM1:" AS 1');
     $vm->type("$_\n") for @cmd;
     top('Ok', map({ ($_, /COM1/ ? 'Device Timeout' : 'Illegal function call', 'Ok') } @cmd));
+  } ],
+  [ 'SCREEN-1' => sub {
+    cls();
+    $vm->type("SCREEN 1\nPRINT 2+2\n");
+    my $s = top('Ok', 'PRINT 2+2', ' 4', 'Ok');
+    (split /\n/, $s)[24] =~ /^1LIST +2RUN\b.*5CONT$/ or die "SCREEN 1: no 40-column key line:\n$s\n";
+    $vm->type("SCREEN 0\nPRINT 3+3\n");
+    $s = top('Ok', 'PRINT 3+3', ' 6', 'Ok');
+    (split /\n/, $s)[24] =~ $keys or die "SCREEN 0: no 80-column key line:\n$s\n";
   } ],
   [ 'SYSTEM' => sub {
     $vm->type("SYSTEM\n");

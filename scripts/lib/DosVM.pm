@@ -6,6 +6,7 @@ use IO::Select;
 use IO::Socket::UNIX;
 use JSON::PP;
 use POSIX qw( WNOHANG );
+use Snap;
 use Time::HiRes qw( sleep time );
 
 # ABSTRACT: Drive a DOS session in headless QEMU: type keys, read the screen
@@ -40,7 +41,10 @@ also killed when the object is destroyed, or when the program exits.
 The 80x25 text screen, read from video memory at B800:0000 with
 C<pmemsave>: 25 lines, trailing blanks removed, control and non-ASCII
 characters shown as blanks. It assumes a colour text mode (CGA); the
-monochrome adapter's memory at B000:0000 is not read.
+monochrome adapter's memory at B000:0000 is not read. In the CGA's
+graphics modes, 4 to 6 by the BIOS's mode byte at 0040:0049, the text
+GW-BASIC drew there, by C<Snap::screen_text> with the BIOS's 8x8 font
+(at the vector of INT 43h, or F000:FA6E if that is 0).
 
 =item C<cursor>
 
@@ -176,6 +180,12 @@ sub peek ($self, $addr, $size) {
 }
 
 sub screen ($self) {
+  my $mode = ord $self->peek(0x449, 1);
+  if($mode >= 4 && $mode <= 6) {
+    my ($off, $seg) = unpack 'vv', $self->peek(0x43 * 4, 4);
+    my $font = $self->peek($off || $seg ? $seg * 16 + $off : 0xFFA6E, 1024);
+    return Snap::screen_text($self->peek(0xB8000, 0x4000), $mode, $font);
+  }
   my $mem = $self->peek(0xB8000, 4000);
   my $text = join '', map { substr($mem, $_ * 2, 1) } 0 .. 1999;
   $text =~ tr/\x00-\x1f\x7f-\xff/ /;

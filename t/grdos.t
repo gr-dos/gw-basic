@@ -4,7 +4,7 @@ use Test::More;
 use FindBin;
 use lib "$FindBin::Bin/../scripts/lib";
 use File::Temp qw( tempdir );
-use GrDos qw( mbr bpb hd_image @HD_CHS );
+use GrDos qw( mbr bpb hd_image hd_files @HD_CHS );
 
 # scripts/lib/GrDos.pm's master boot record for the C: image, and the
 # image (with mtools); scripts/run-tests boots it.
@@ -39,6 +39,7 @@ subtest 'C: image' => sub {
   ok !eval { hd_image("$dir/d.img", [ 'T/A.TXT' => "$dir/x" ], [ 't/a.txt' => "$dir/x" ]); 1 }, 'a name twice';
   like $@, qr{'t/a\.txt' twice}, 'says so';
   ok !-e "$dir/d.img", 'before making anything';
+  is_deeply hd_files($img, 'T/B'), { 'B.TXT' => "x\r\n" }, 'files read back from a directory';
 };
 
 done_testing;

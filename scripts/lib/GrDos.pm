@@ -7,7 +7,7 @@ use File::Spec;
 use DosVM;
 use Exporter qw( import );
 
-our @EXPORT_OK = qw( boot_grdos save_screen grdos_image test_floppy hd_image mbr bpb @HD_CHS );
+our @EXPORT_OK = qw( boot_grdos save_screen grdos_image test_floppy hd_image hd_files mbr bpb @HD_CHS );
 
 # ABSTRACT: Boot GR-DOS in QEMU, with files on drive B: or C:
 
@@ -48,6 +48,9 @@ for the root directory in the wrong place (F<MSINIT.ASM>). It dies
 unless the BPB's total and hidden sectors (C<bpb>) are the partition's:
 given the disk's geometry and the hidden sectors, mformat sizes the file
 system to the partition, not the disk.
+
+C<hd_files> returns the files in a directory of such an image, DIR as in
+DOSNAME, C<T/SMOKE>, as a hash of their DOS names to their contents.
 
 Needs C<qemu-system-i386> and mtools.
 
@@ -120,6 +123,24 @@ sub hd_image ($path, @files) {
     must('mattrib', '-i', $part, '+r', "::$name") if $opt{readonly};
   }
   return $path;
+}
+
+sub hd_files ($path, $dir) {
+  my $part = "$path\@\@" . $HD_CHS[2] * 512;
+  open my $fh, '-|', 'mdir', '-b', '-i', $part, "::$dir" or die "mdir: $!\n";
+  my @names = map { chomp; m{([^/]+)\z} ? $1 : () } <$fh>;
+  close $fh or die "mdir failed: ::$dir\n";
+  my $tmp = "$path.get";
+  my %files;
+  for my $n (@names) {
+    unlink $tmp;
+    must('mcopy', '-n', '-i', $part, "::$dir/$n", $tmp);
+    open my $f, '<:raw', $tmp or die "$tmp: $!\n";
+    local $/;
+    $files{$n} = scalar(<$f>) // '';
+  }
+  unlink $tmp;
+  return \%files;
 }
 
 # The C: image's partition's boot sector: its BPB's total and hidden sectors.
