@@ -7,6 +7,11 @@ use File::Temp qw( tempdir );
 use JSON::PP;
 use Time::HiRes qw( time );
 use Fake qw( write_file read_file fake );
+
+# Every signal DosVM sends, as "SIGNAL PID", to show none goes to a child
+# already reaped, whose pid may be another process's by then.
+my @signals;
+BEGIN { *CORE::GLOBAL::kill = sub ($sig, @pids) { push @signals, map { "$sig $_" } @pids; CORE::kill($sig, @pids) } }
 use DosVM;
 
 # scripts/lib/DosVM.pm against t/fake/qemu-system-i386, first on PATH.
@@ -102,6 +107,25 @@ subtest 'qemu exits by itself' => sub {
   sleep 0.1 until $vm->exited || time - $t > 5;
   ok $vm->exited, 'then exited';
   ok gone($pid), 'and reaped';
+};
+
+subtest 'qemu exits before its socket' => sub {
+  @signals = ();
+  my $t = time;
+  my ($vm, $err, $pid, $dir) = start(FAKE_QEMU => 'exit-early');
+  ok !$vm, 'new fails';
+  like $err, qr/^qemu did not start \(see \Q$dir\E\/qemu\.log\)/, 'says why';
+  cmp_ok time - $t, '<', 5, 'promptly';
+  is_deeply [ grep { !/^0 / } @signals ], [], 'reaped, so never killed';
+};
+
+subtest 'qemu closes qmp before a write' => sub {
+  my ($vm, $err, $pid) = start(FAKE_QEMU => 'close');
+  ok $vm, 'started' or return diag $err;
+  sleep 0.5;    # it exits at once; unreaped, so gone() cannot tell
+  ok !eval { $vm->type('a'); 1 }, 'send-key fails, without SIGPIPE killing us';
+  like $@, qr/^(qmp send-key: Broken pipe|qemu closed qmp during qmp send-key)/, 'says why';
+  ok $vm->exited, 'qemu stopped';
 };
 
 subtest 'exit status kept' => sub {

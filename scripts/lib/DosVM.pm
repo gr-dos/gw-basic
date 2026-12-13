@@ -110,7 +110,7 @@ sub new ($class, %args) {
 
   my $end = time + $self->{timeout};
   until(-S $sock) {
-    $self->_fail('qemu did not start') if time > $end || waitpid($pid, WNOHANG) == $pid;
+    $self->_fail('qemu did not start') if time > $end || $self->exited;    # exited: reaped, never killed
     sleep 0.05;
   }
   $self->{qmp} = IO::Socket::UNIX->new(Peer => $sock) or $self->_fail("$sock: $!");
@@ -149,6 +149,7 @@ sub qmp ($self, $cmd, %args) {
   my $out = $self->{json}->encode({ execute => $cmd, (%args ? (arguments => \%args) : ()) }) . "\n";
   my $end = time + $self->{timeout};
   my $sel = IO::Select->new($self->{qmp});
+  local $SIG{PIPE} = 'IGNORE';    # a closed socket: syswrite fails, EPIPE
   while(length $out) {
     my $left = $end - time;
     $self->_fail("qemu did not take qmp $cmd within $self->{timeout} s")
