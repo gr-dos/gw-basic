@@ -8,7 +8,7 @@ use Fake qw( checkout write_file read_file run fake );
 # scripts/link-gwbasic in a fake checkout, with t/fake/wlink as the linker:
 # its "executable" is the listed objects concatenated, and its map a copy
 # of the directives.
-my $co = checkout('link-gwbasic');
+my $co = checkout('link-gwbasic', 'lib/link-order.sh');
 fake('wlink', "$co/watcom/binl64/wlink");
 my %env = (WATCOM => "$co/watcom");
 
@@ -58,14 +58,14 @@ subtest 'required modules' => sub {
     rename "$ms/$m.OBJ", "$ms/$m.X" or die;
     my ($status, $out) = link_exe();
     isnt $status, 0, "without $m: fails";
-    like $out, qr/\Q$m.OBJ\E not found/, 'says which';
+    like $out, qr/no $m module/, 'says which';
     rename "$ms/$m.X", "$ms/$m.OBJ" or die;
   }
   my $empty = "$co/build/empty";
   mkdir $empty;
   my ($status, $out) = run(\%env, "$co/scripts/link-gwbasic", $exe, $ms, $empty);
   isnt $status, 0, 'no OEM objects: fails';
-  like $out, qr/no objects in/, 'says so';
+  like $out, qr/no OEM modules/, 'says so';
 };
 
 done_testing;

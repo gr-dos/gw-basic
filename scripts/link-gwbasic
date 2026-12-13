@@ -1,21 +1,13 @@
 #!/bin/sh
 #
 # Link GWBASIC.EXE with Open Watcom's wlink from the objects of Microsoft's
-# modules and of ours (src/oem/), in the order start-up needs
-# (docs/oem-interface.md, "Start-up and link order"):
+# modules and of ours (src/oem/), every object in each directory, in the
+# order start-up needs (scripts/lib/link-order.sh).
 #
-#   GWDATA    first: its code starts the program at CS:100h, and its data
-#             starts DSEG with BEGDSG, from which INIT finds the data segment
-#   ...       the other Microsoft modules, by name
-#   OEM*      ours, by name: resident, so before ITSA86
-#   ITSA86    code linked after it is dropped once start-up is done
-#   BIBOOT    last: the entry point, and LSTVAR, the end of DSEG
-#
-# Every object in each directory is linked. wlink is told not to pack
-# segments: by default it would put DSEG in the code segment's frame,
-# where BASIC's data offsets, which start at BEGDSG, would be wrong. The
-# only warning expected is that there is no stack segment: start-up sets
-# its own stack.
+# wlink is told not to pack segments: by default it would put DSEG in the
+# code segment's frame, where BASIC's data offsets, which start at BEGDSG,
+# would be wrong. The only warning expected is that there is no stack
+# segment: start-up sets its own stack.
 #
 # Writes EXE and, beside it, its map (.MAP), each only when the link
 # succeeds. Needs WATCOM (source build/tools.env).
@@ -26,16 +18,14 @@ set -eu
 
 [ $# -eq 3 ] || { echo "usage: $0 EXE MS_OBJDIR OEM_OBJDIR" >&2; exit 2; }
 : "${WATCOM:?source build/tools.env}"
+. "$(dirname "$0")/lib/link-order.sh"
 exe=$1
 ms=$(cd "$2" && pwd)
 oem=$(cd "$3" && pwd)
 map=${exe%.*}.MAP
 
-list() { (cd "$1" && ls | grep '\.OBJ$' | LC_ALL=C sort); }
-for m in GWDATA ITSA86 BIBOOT; do
-  [ -f "$ms/$m.OBJ" ] || { echo "$0: $ms/$m.OBJ not found" >&2; exit 1; }
-done
-[ -n "$(list "$oem")" ] || { echo "$0: no objects in $oem" >&2; exit 1; }
+modules() { (cd "$1" && ls | sed -n 's/\.OBJ$//p'); }
+order=$(link_order "$(modules "$ms")" "$(modules "$oem")") || exit 1
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -43,11 +33,10 @@ trap 'rm -rf "$tmp"' EXIT
   echo 'format dos'
   echo 'name GWBASIC.EXE'
   echo 'option quiet, map=GWBASIC.MAP, packcode=0, packdata=0'
-  echo "file $ms/GWDATA.OBJ"
-  list "$ms" | grep -v -x -E 'GWDATA\.OBJ|ITSA86\.OBJ|BIBOOT\.OBJ' | sed "s|^|file $ms/|"
-  list "$oem" | sed "s|^|file $oem/|"
-  echo "file $ms/ITSA86.OBJ"
-  echo "file $ms/BIBOOT.OBJ"
+  echo "$order" | while read -r set m; do
+    eval "dir=\$$set"
+    echo "file $dir/$m.OBJ"
+  done
 } > "$tmp/gwbasic.lnk"
 
 (cd "$tmp" && "$WATCOM/binl64/wlink" @gwbasic.lnk) > "$tmp/link.out" 2>&1 \
