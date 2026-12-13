@@ -1,0 +1,7 @@
+FAIL HANG: did not end within 20 s, and was stopped
+FAIL NOFILE: wrote no RESULT.TXT
+FAIL STALE: could not remove an old RESULT.TXT, so did not run
+FAIL WAITKEY: did not end within 20 s, and was stopped
+FAIL WRONG: result differs from WRONG.OUT
+ok   ZLAST
+run-tests: 5 of 6 tests FAILED

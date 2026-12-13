@@ -7,6 +7,11 @@ use File::Temp qw( tempdir );
 use JSON::PP;
 use Time::HiRes qw( time );
 use Fake qw( write_file read_file fake );
+
+# Every signal DosVM sends, as "SIGNAL PID", to show none goes to a child
+# already reaped, whose pid may be another process's by then.
+my @signals;
+BEGIN { *CORE::GLOBAL::kill = sub ($sig, @pids) { push @signals, map { "$sig $_" } @pids; CORE::kill($sig, @pids) } }
 use DosVM;
 
 # scripts/lib/DosVM.pm against t/fake/qemu-system-i386, first on PATH.
@@ -32,6 +37,9 @@ subtest 'types, presses and reads the screen' => sub {
   ok $vm, 'started' or return diag $err;
   is $vm->screen, "Ok\nB:\\>" . ("\n" x 23), 'screen: lines, trailing blanks dropped';
   is length $vm->peek(0x400, 16), 16, 'peek';
+  # The fake's memory is character, attribute 7, ...: at 0040:0050, page
+  # 0's column is 'O' and its row 7; at 0040:0062, the page, ' ' & 7 = 0.
+  is_deeply [ $vm->cursor ], [ 7, ord 'O' ], 'cursor: row, column of the active page';
   my $t = time;
   $vm->type("Aa1\n");
   $vm->press('ctrl', 'c');
@@ -44,6 +52,20 @@ subtest 'types, presses and reads the screen' => sub {
   is_deeply [ map { $_->{'hold-time'} } @keys ], [ (10) x 5 ], 'explicit hold time';
   $vm->stop;
   ok gone($pid), 'stop kills and reaps qemu';
+};
+
+subtest 'drives and COM1' => sub {
+  my $dir = tempdir(CLEANUP => 1);
+  local $ENV{FAKE_QEMU_ARGS} = "$dir/args";
+  my $vm = DosVM->new(dir => $dir, floppy_a => 'a.img', floppy_b => 'b.img', hd => 'c.img',
+    hd_chs => [ 40, 16, 63 ], serial => "$dir/com1.log", timeout => 1);
+  my $args = join ' ', split /\n/, read_file("$dir/args");
+  like $args, qr/-drive if=floppy,index=0,format=raw,readonly=on,file=a\.img /, 'A: read-only';
+  like $args, qr/-drive if=floppy,index=1,format=raw,file=b\.img /, 'B:';
+  like $args, qr/-drive if=none,id=hd0,format=raw,file=c\.img -device ide-hd,drive=hd0,bus=ide\.0,cyls=40,heads=16,secs=63,bios-chs-trans=none /,
+    'C: with its geometry, untranslated';
+  like $args, qr/-serial file:\Q$dir\E\/com1\.log /, 'COM1 to a file';
+  $vm->stop;
 };
 
 subtest 'no greeting' => sub {
@@ -70,9 +92,40 @@ subtest 'no reply to a command' => sub {
 subtest 'qemu hangs up' => sub {
   my ($vm, $err, $pid) = start(FAKE_QEMU => 'hang-up');
   ok $vm, 'started' or return diag $err;
+  ok !$vm->exited, 'running';
   ok !eval { $vm->type('a'); 1 }, 'send-key fails';
+  ok $vm->exited, 'exited';
   like $@, qr/^qemu closed qmp during qmp send-key/, 'says why';
   ok gone($pid), 'qemu reaped';
+};
+
+subtest 'qemu exits by itself' => sub {
+  my ($vm, $err, $pid) = start(FAKE_QEMU => 'exit');
+  ok $vm, 'started' or return diag $err;
+  ok !$vm->exited, 'running';
+  my $t = time;
+  sleep 0.1 until $vm->exited || time - $t > 5;
+  ok $vm->exited, 'then exited';
+  ok gone($pid), 'and reaped';
+};
+
+subtest 'qemu exits before its socket' => sub {
+  @signals = ();
+  my $t = time;
+  my ($vm, $err, $pid, $dir) = start(FAKE_QEMU => 'exit-early');
+  ok !$vm, 'new fails';
+  like $err, qr/^qemu did not start \(see \Q$dir\E\/qemu\.log\)/, 'says why';
+  cmp_ok time - $t, '<', 5, 'promptly';
+  is_deeply [ grep { !/^0 / } @signals ], [], 'reaped, so never killed';
+};
+
+subtest 'qemu closes qmp before a write' => sub {
+  my ($vm, $err, $pid) = start(FAKE_QEMU => 'close');
+  ok $vm, 'started' or return diag $err;
+  sleep 0.5;    # it exits at once; unreaped, so gone() cannot tell
+  ok !eval { $vm->type('a'); 1 }, 'send-key fails, without SIGPIPE killing us';
+  like $@, qr/^(qmp send-key: Broken pipe|qemu closed qmp during qmp send-key)/, 'says why';
+  ok $vm->exited, 'qemu stopped';
 };
 
 subtest 'exit status kept' => sub {

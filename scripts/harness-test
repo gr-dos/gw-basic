@@ -1,0 +1,54 @@
+#!/usr/bin/env perl
+
+use 5.042;
+use warnings;
+
+# ABSTRACT: Check the harness fails as it should, on tests/harness
+
+=head1 SYNOPSIS
+
+ scripts/harness-test GWBASIC.EXE TESTDIR OUTDIR    (e.g. build/GWBASIC.EXE tests/harness build/harness-test)
+
+=head1 DESCRIPTION
+
+Runs C<scripts/run-tests> on TESTDIR, a corpus of tests that fail on
+purpose: a wrong result, no result, a stale result that must not pass,
+and tests that never end and must be stopped, then one that passes,
+which shows the rest ran. C<run-tests> must exit non-zero, and print
+each line of F<TESTDIR/EXPECT> (each a whole line, or the start of one),
+and no other line that starts C<ok> or C<FAIL>: in particular, the run
+must not have stopped.
+
+=cut
+
+die "usage: $0 GWBASIC.EXE TESTDIR OUTDIR\n" unless @ARGV == 3;
+my ($exe, $tests, $out) = @ARGV;
+open my $fh, '<', "$tests/EXPECT" or die "$tests/EXPECT: $!\n";
+chomp(my @want = <$fh>);
+close $fh;
+
+my $dir = $0 =~ s{[^/]*\z}{}r;
+my $pid = open my $run, '-|' // die "fork: $!\n";
+if(!$pid) {
+  open STDERR, '>&', \*STDOUT or die;
+  exec "${dir}run-tests", $exe, $tests, $out or die "run-tests: $!\n";
+}
+my @got;
+while(<$run>) { print; chomp; push @got, $_ }
+close $run;
+my $status = $?;
+
+my @bad;
+push @bad, 'run-tests exited 0' if $status == 0;
+my %seen;
+for my $line (@got) {
+  my ($w) = grep { index($line, $_) == 0 } @want;
+  if(defined $w) { $seen{$w}++ }
+  elsif($line =~ /^(FAIL|ok)\b/) { push @bad, "not expected: $line" }
+}
+push @bad, map { "expected: $_" } grep { !$seen{$_} } @want;
+if(@bad) {
+  say "harness-test: $_" for @bad;
+  die "harness-test: the harness did not fail as it should\n";
+}
+say "harness-test: the harness failed as it should";

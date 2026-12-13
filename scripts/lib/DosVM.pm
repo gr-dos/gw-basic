@@ -21,9 +21,12 @@ use Time::HiRes qw( sleep time );
 =head1 DESCRIPTION
 
 Boots QEMU (C<qemu-system-i386>, PC machine, 640 KB, no display) from
-FLOPPY_A, opened read-only so the image is never changed, with FLOPPY_B as
-drive B:. It is driven over QMP, QEMU's JSON control protocol, through a
-socket in DIR. QEMU's own messages go to F<DIR/qemu.log>.
+FLOPPY_A, opened read-only so the image is never changed. Optionally,
+FLOPPY_B is drive B:, HD a raw hard disk image, the first IDE disk, of
+geometry HD_CHS (cylinders, heads, sectors; the BIOS reports it
+untranslated), and COM1's output is written to the file SERIAL. It is driven over QMP,
+QEMU's JSON control protocol, through a socket in DIR. QEMU's own
+messages go to F<DIR/qemu.log>.
 
 Every exchange with QEMU has a deadline, C<timeout> seconds (default 10):
 the greeting, each command and its reply. If QEMU misses one, the call
@@ -38,6 +41,11 @@ The 80x25 text screen, read from video memory at B800:0000 with
 C<pmemsave>: 25 lines, trailing blanks removed, control and non-ASCII
 characters shown as blanks. It assumes a colour text mode (CGA); the
 monochrome adapter's memory at B000:0000 is not read.
+
+=item C<cursor>
+
+The cursor's row and column, from 0, on the active display page, as the
+BIOS keeps them (its data area at 0040:0050 and 0040:0062).
 
 =item C<peek(ADDRESS, SIZE)>
 
@@ -58,6 +66,10 @@ unshifted and capitals with Shift; "\n" is Enter.
 Presses the named keys together and releases them, as QEMU names them
 (qcodes): C<press('ctrl', 'c')>, C<press('backspace')>.
 
+=item C<exited>
+
+True once QEMU has exited, by itself or by C<stop>.
+
 =back
 
 Each C<send-key> gives QEMU an explicit hold time, C<key_hold> seconds
@@ -73,11 +85,16 @@ END { local $?; kill 'KILL', $_ for keys %live; waitpid $_, 0 for keys %live }  
 
 sub new ($class, %args) {
   my $dir = $args{dir} // die "dir required\n";
+  die "hd needs hd_chs, [cylinders, heads, sectors]\n" if $args{hd} && @{ $args{hd_chs} // [] } != 3;
   my $sock = "$dir/qmp.sock";
   unlink $sock;
   my @cmd = ('qemu-system-i386', '-M', 'pc', '-m', '1', '-display', 'none',
     '-drive', "if=floppy,index=0,format=raw,readonly=on,file=$args{floppy_a}",
     ($args{floppy_b} ? ('-drive', "if=floppy,index=1,format=raw,file=$args{floppy_b}") : ()),
+    ($args{hd} ? ('-drive', "if=none,id=hd0,format=raw,file=$args{hd}", '-device',
+      'ide-hd,drive=hd0,bus=ide.0,' . join(',', map { "$_->[0]=$_->[1]" } [ cyls => $args{hd_chs}[0] ],
+        [ heads => $args{hd_chs}[1] ], [ secs => $args{hd_chs}[2] ]) . ',bios-chs-trans=none') : ()),
+    ($args{serial} ? ('-serial', "file:$args{serial}") : ()),
     '-boot', 'a', '-qmp', "unix:$sock,server=on,wait=off");
   open my $log, '>', "$dir/qemu.log" or die "$dir/qemu.log: $!";
   my $pid = fork // die "fork: $!";
@@ -93,7 +110,7 @@ sub new ($class, %args) {
 
   my $end = time + $self->{timeout};
   until(-S $sock) {
-    $self->_fail('qemu did not start') if time > $end || waitpid($pid, WNOHANG) == $pid;
+    $self->_fail('qemu did not start') if time > $end || $self->exited;    # exited: reaped, never killed
     sleep 0.05;
   }
   $self->{qmp} = IO::Socket::UNIX->new(Peer => $sock) or $self->_fail("$sock: $!");
@@ -132,6 +149,7 @@ sub qmp ($self, $cmd, %args) {
   my $out = $self->{json}->encode({ execute => $cmd, (%args ? (arguments => \%args) : ()) }) . "\n";
   my $end = time + $self->{timeout};
   my $sel = IO::Select->new($self->{qmp});
+  local $SIG{PIPE} = 'IGNORE';    # a closed socket: syswrite fails, EPIPE
   while(length $out) {
     my $left = $end - time;
     $self->_fail("qemu did not take qmp $cmd within $self->{timeout} s")
@@ -162,6 +180,13 @@ sub screen ($self) {
   my $text = join '', map { substr($mem, $_ * 2, 1) } 0 .. 1999;
   $text =~ tr/\x00-\x1f\x7f-\xff/ /;
   return join "\n", map { substr($text, $_ * 80, 80) =~ s/\s+\z//r } 0 .. 24;
+}
+
+sub cursor ($self) {
+  my $bda = $self->peek(0x450, 0x13);
+  my $page = ord substr $bda, 0x12, 1;
+  my ($col, $row) = unpack 'CC', substr $bda, 2 * ($page & 7), 2;
+  return ($row, $col);
 }
 
 sub wait_for ($self, $re, $secs) {
@@ -195,6 +220,15 @@ sub press ($self, @keys) {
   my $hold = int($self->{key_hold} * 1000 + 0.5);
   $self->qmp('send-key', 'hold-time' => $hold, keys => [ map { { type => 'qcode', data => $_ } } @keys ]);
   sleep $self->{key_hold} * (2 * @keys + 1) + $self->{key_gap};
+}
+
+# Whether QEMU has exited (or been stopped).
+sub exited ($self) {
+  return 1 unless $live{ $self->{pid} };
+  local $?;
+  return 0 unless waitpid($self->{pid}, WNOHANG) == $self->{pid};
+  delete $live{ $self->{pid} };
+  return 1;
 }
 
 # Kill QEMU and reap it. Safe to call more than once.

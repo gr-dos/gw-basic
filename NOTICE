@@ -8,7 +8,7 @@ upstream/
     edf82c2ebf6bfe099c2054e0ae125c3efe5769c4.
     Copyright (c) Microsoft Corporation. MIT License: upstream/LICENSE.
 
-Everything else (src/oem/, scripts/, docs/, t/ and the Makefile)
+Everything else (src/oem/, scripts/, docs/, tests/, t/ and the Makefile)
     Copyright (c) 2026 Graham Ollis. MIT License: LICENSE.
     src/oem/ is the OEM layer that upstream lacks, written for this project
     from the interface its callers use (docs/oem-interface.md).

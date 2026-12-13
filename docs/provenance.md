@@ -85,7 +85,7 @@ Nothing is vendored. `scripts/fetch-grdos` checks out six paths of [gr-dos/gr-do
 
 MASM and LINK are the binaries in GR-DOS's vendored MS-DOS 4.00 tree (`v4.0/src/TOOLS`), the ones its own M1 reference build used. As in GR-DOS (its decision 4), they run only under DOSBox-X on a developer's machine, never in CI. Their exact bytes are fixed by the pinned commit.
 
-The smoke test (`make smoke`) boots GR-DOS in QEMU. `scripts/fetch-grdos-image` downloads the frozen 360 KB boot floppy of the [GR-DOS 0.09 release](https://github.com/gr-dos/gr-dos/releases/tag/v0.09), `gr-dos-0.09-360k.img`, and checks its sha256 (`c53fc54f…26526e59`). It is used unchanged and only for testing; nothing from it is built into `GWBASIC.EXE`.
+The smoke test (`make smoke`) boots GR-DOS in QEMU. `scripts/fetch-grdos-image` downloads the frozen 360 KB boot floppy of the [GR-DOS 0.09 release](https://github.com/gr-dos/gr-dos/releases/tag/v0.09), `gr-dos-0.09-360k.img`, and checks its sha256 (`c53fc54f…26526e59`). It is used only for testing; nothing from it is built into `GWBASIC.EXE`. The smoke and OEM tests boot it unchanged. The harness (`make run-tests`) boots a copy made for each run, whose `AUTOEXEC.BAT` is replaced to run `C:\RUN.BAT`.
 
 None of these tools ships with GW-BASIC, so their licenses don't affect the release.
 

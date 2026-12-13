@@ -2,7 +2,8 @@
 # is byte-for-byte microsoft/GW-BASIC, every module assembles with GR-DOS's
 # JWasm, and docs/symbols.md is current and agrees with a trial link. Then
 # build GWBASIC.EXE and run the M1a smoke test: under GR-DOS in QEMU it
-# reaches Ok and runs PRINT 2+2. Last, the OEM layer's own tests.
+# reaches Ok and runs PRINT 2+2. Last, the OEM layer's own tests, and the
+# M1b harness: tests/bas/ run unattended, their results sent back on COM1.
 
 name: ci
 
@@ -58,10 +59,17 @@ jobs:
       - name: OEM tests
         run: make oem-test
 
-      - name: Screens
+      - name: Harness tests
+        run: make run-tests
+
+      - name: Harness failure tests
+        run: make harness-test
+
+      - name: Screens and COM1
         if: always()
         run: |
-          for f in build/smoke/*.txt build/oem-test/*.txt; do
+          for f in build/smoke/*.txt build/oem-test/*.txt build/run-tests/*.txt build/run-tests/serial.log \
+                   build/harness-test/*.txt build/harness-test/serial.log; do
             [ -f "$f" ] && { echo "== $f"; cat "$f"; }
           done
           true
