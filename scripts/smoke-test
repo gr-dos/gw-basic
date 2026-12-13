@@ -4,7 +4,7 @@ use 5.042;
 use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib";
-use DosVM;
+use GrDos qw( boot_grdos save_screen );
 use OutDir qw( reset_outdir );
 
 # ABSTRACT: Start GW-BASIC under GR-DOS in QEMU and run PRINT 2+2
@@ -18,7 +18,7 @@ use OutDir qw( reset_outdir );
 The M1a gate (docs/DESIGN.md): QEMU boots GR-DOS's pinned 360 KB floppy,
 unchanged, as A: (C<scripts/fetch-grdos-image>), with GWBASIC.EXE on a
 blank 1.44 MB floppy as B:. Then, typing at the keyboard and reading the
-screen (C<scripts/lib/DosVM.pm>):
+screen (C<scripts/lib/GrDos.pm>, C<scripts/lib/DosVM.pm>):
 
 =over 4
 
@@ -31,8 +31,11 @@ screen (C<scripts/lib/DosVM.pm>):
 =back
 
 Each step's screen is saved in OUTDIR as F<1-ok.txt>, F<2-print.txt> and
-F<3-system.txt>, and the last screen as F<fail.txt> if a step fails. Needs
-C<qemu-system-i386> and mtools.
+F<3-system.txt>. If a step fails, the last screen is saved as F<fail.txt>,
+if QEMU still answers, and QEMU is stopped; its messages are in
+F<qemu.log>. Needs C<qemu-system-i386> and mtools.
+
+C<scripts/oem-test> tests the OEM layer more widely.
 
 =cut
 
@@ -41,20 +44,9 @@ my ($exe, $out) = @ARGV;
 -f $exe or die "$exe: not found\n";
 $out = reset_outdir($out, 'smoke-test');
 
-chomp(my $floppy_a = qx{"$FindBin::Bin/fetch-grdos-image"});
-die "fetch-grdos-image failed\n" if $? || !-f $floppy_a;
+sub save ($name, $text) { save_screen($out, $name, $text) }
 
-my $floppy_b = "$out/b.img";
-system('mformat', '-C', '-f', 1440, '-i', $floppy_b, '::') == 0 or die "mformat failed\n";
-system('mcopy', '-i', $floppy_b, $exe, '::GWBASIC.EXE') == 0 or die "mcopy failed\n";
-
-sub save ($name, $text) {
-  open my $fh, '>', "$out/$name" or die "$out/$name: $!\n";
-  print $fh "$text\n" or die;
-  close $fh or die;
-}
-
-my $vm = DosVM->new(dir => $out, floppy_a => $floppy_a, floppy_b => $floppy_b);
+my $vm = boot_grdos($out, $exe);
 my $step = 'boot';
 my $ok = eval {
   $vm->wait_for(qr/^A:\\>/m, 60);
@@ -74,7 +66,8 @@ my $ok = eval {
 };
 if(!$ok) {
   my $err = $@;
-  save('fail.txt', eval { $vm->screen } // '(no screen)');
+  save('fail.txt', eval { $vm->screen } // "(no screen: $@)");
+  $vm->stop;
   die "smoke test FAILED at step '$step': $err";
 }
 say "smoke test: OK (screens in $out)";
