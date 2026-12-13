@@ -437,10 +437,12 @@ LCPY:	STC
 
 ; SCRSTT: SCREEN mode,burst,apage,vpage, as the list at BX: a count byte,
 ; then two bytes a parameter: 0 if it was left out, and its value. Mode 0
-; is text; 1 is 320x200 graphics, in colour unless burst is given and not
-; 0, as on the IBM PC; 2 is 640x200. The graphics modes need a CGA or
-; later, not an MDA. The pages must be 0, or left out; a left out mode
-; stays as it is. A mode the screen is in already changes nothing.
+; is text; 1 is 320x200 graphics, in colour if burst is 0 and without it
+; if not, as on the IBM PC; 2 is 640x200. The graphics modes need a CGA or
+; later, not an MDA. The pages must be 0, or left out. A left out mode
+; stays as it is, and a left out burst keeps the colour SCREEN 1 last had
+; (none given yet: colour); burst is ignored in SCREEN 0 and 2. A mode the
+; screen is in already changes nothing, and keeps what it shows.
 SCRSTT:	PUSH	AX
 	PUSH	CX
 	PUSH	DX
@@ -451,7 +453,7 @@ SCRSTT:	PUSH	AX
 	CMP	CL,4
 	JA	SCRS8
 	MOV	DL,OSSCRN	; DL = mode
-	XOR	DH,DH		; DH = 1: burst given and not 0
+	MOV	DH,OSNOCL	; DH = 1: SCREEN 1 without colour
 	OR	CL,CL
 	JZ	SCRS5
 	CMP	BYTE PTR [SI],0
@@ -463,10 +465,11 @@ SCRS1:	DEC	CL
 	JZ	SCRS5
 	ADD	SI,2
 	CMP	BYTE PTR [SI],0
-	JE	SCRS2
+	JE	SCRS2		; burst left out: as it was
+	MOV	DH,0
 	CMP	BYTE PTR [SI+1],0
 	JE	SCRS2
-	INC	DH
+	MOV	DH,1
 SCRS2:	DEC	CL
 	JZ	SCRS5
 SCRS3:	ADD	SI,2		; the pages
@@ -487,6 +490,7 @@ SCRS6:	OR	DL,DL
 	MOV	AL,6
 	CMP	DL,2
 	JE	SCRS7
+	MOV	OSNOCL,DH
 	MOV	AL,4
 	ADD	AL,DH		; 5: no colour
 SCRS7:	CMP	AL,OSBIOS
@@ -708,6 +712,7 @@ OSSCRN	DB	0		; SCREEN mode: 0, 1 or 2
 OSBIOS	DB	3		; the BIOS's video mode
 OSCOLS	DB	COLS		; text columns
 OSPAL	DB	30H		; CGA colour select register, as set
+OSNOCL	DB	0		; 1: SCREEN 1 is without colour (burst)
 	EXTRN	OGFG:BYTE, OGBG:BYTE
 DSEG	ENDS
 

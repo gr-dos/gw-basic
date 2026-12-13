@@ -1,6 +1,7 @@
 10 ' COLOR in SCREEN 1: the background and the two palettes; SCREEN 1 with
-20 ' the colour burst off; and COLOR refused in SCREEN 2. The BIOS's copy of
-30 ' the colour select register, at 0040:0066, is what the screens show.
+20 ' the colour burst off, and burst left out; and COLOR refused in SCREEN 2.
+30 ' The BIOS's copy of the colour select register, at 0040:0066, is what
+35 ' the screens show.
 40 OPEN "O",#1,"RESULT.TXT": ON ERROR GOTO 800: KEY OFF
 50 SCREEN 1: GOSUB 700: GOSUB 750
 60 S$="DEFAULT": GOSUB 900
@@ -10,6 +11,12 @@
 100 COLOR ,0: GOSUB 750
 110 COLOR 16: COLOR 0,0,0: GOSUB 750
 120 SCREEN 1,1: GOSUB 700: GOSUB 750: S$="NOBURST": GOSUB 900
+121 ' The same SCREEN again, burst left out or not, changes nothing, pixels included
+122 SCREEN 1: GOSUB 750: SCREEN ,,0,0: GOSUB 750: SCREEN 1,1: GOSUB 750: PRINT #1,STR$(POINT(100,100))
+123 ' Burst 0 brings colour back, which clears the screen
+124 SCREEN 1,0: GOSUB 750: PRINT #1,STR$(POINT(100,100))
+125 ' SCREEN 1 keeps the colour it last had, through SCREEN 2
+126 SCREEN 2: SCREEN 1: GOSUB 750: SCREEN 1,1: SCREEN 2: SCREEN 1: GOSUB 750: SCREEN 2,0: SCREEN 1: GOSUB 750
 130 SCREEN 2: GOSUB 750: COLOR 1: GOSUB 750
 140 LINE (0,0)-(639,199),1,BF: S$="TWO": GOSUB 900
 150 CLOSE: SYSTEM
