@@ -2,8 +2,10 @@ package DosVM;
 
 use 5.042;
 use warnings;
+use IO::Select;
 use IO::Socket::UNIX;
 use JSON::PP;
+use POSIX qw( WNOHANG );
 use Time::HiRes qw( sleep time );
 
 # ABSTRACT: Drive a DOS session in headless QEMU: type keys, read the screen
@@ -13,6 +15,7 @@ use Time::HiRes qw( sleep time );
  my $vm = DosVM->new(dir => $tmp, floppy_a => $grdos, floppy_b => $disk);
  $vm->wait_for(qr/^A:\\>/m, 30);
  $vm->type("B:\nGWBASIC\n");
+ $vm->press('ctrl', 'c');
  say $vm->screen;
 
 =head1 DESCRIPTION
@@ -20,7 +23,12 @@ use Time::HiRes qw( sleep time );
 Boots QEMU (C<qemu-system-i386>, PC machine, 640 KB, no display) from
 FLOPPY_A, opened read-only so the image is never changed, with FLOPPY_B as
 drive B:. It is driven over QMP, QEMU's JSON control protocol, through a
-socket in DIR:
+socket in DIR. QEMU's own messages go to F<DIR/qemu.log>.
+
+Every exchange with QEMU has a deadline, C<timeout> seconds (default 10):
+the greeting, each command and its reply. If QEMU misses one, the call
+dies, QEMU is killed and reaped, and every later call dies too. QEMU is
+also killed when the object is destroyed, or when the program exits.
 
 =over 4
 
@@ -31,6 +39,10 @@ C<pmemsave>: 25 lines, trailing blanks removed, control and non-ASCII
 characters shown as blanks. It assumes a colour text mode (CGA); the
 monochrome adapter's memory at B000:0000 is not read.
 
+=item C<peek(ADDRESS, SIZE)>
+
+SIZE bytes of the guest's memory from physical ADDRESS.
+
 =item C<wait_for(REGEX, SECONDS)>
 
 Polls the screen until REGEX matches it and returns the screen, or dies
@@ -38,12 +50,21 @@ with the last screen after SECONDS.
 
 =item C<type(TEXT)>
 
-Sends TEXT as key presses. Letters are typed unshifted (DOS and BASIC
-upper-case them as needed); "\n" is Enter.
+Sends TEXT as key presses. Lower-case letters and digits are typed
+unshifted and capitals with Shift; "\n" is Enter.
+
+=item C<press(KEY, ...)>
+
+Presses the named keys together and releases them, as QEMU names them
+(qcodes): C<press('ctrl', 'c')>, C<press('backspace')>.
 
 =back
 
-QEMU is killed when the object is destroyed, or when the program exits.
+Each C<send-key> gives QEMU an explicit hold time, C<key_hold> seconds
+(default 0.02). QEMU waits that long after each press and each release:
+a key alone takes three hold times, Shift and a key five. The next keys
+are sent only C<key_gap> seconds (default 0.02) after that, so they never
+overlap the last ones' release, and what has been sent has been typed.
 
 =cut
 
@@ -66,42 +87,78 @@ sub new ($class, %args) {
     exec @cmd or die "qemu-system-i386: $!\n";
   }
   $live{$pid} = 1;
-  my $self = bless { dir => $dir, pid => $pid, json => JSON::PP->new }, $class;
+  my $self = bless { dir => $dir, pid => $pid, json => JSON::PP->new, buf => '',
+    timeout => $args{timeout} // 10, key_hold => $args{key_hold} // 0.02,
+    key_gap => $args{key_gap} // 0.02 }, $class;
 
-  my $end = time + 10;
+  my $end = time + $self->{timeout};
   until(-S $sock) {
-    die "qemu did not start (see $dir/qemu.log)\n" if time > $end || waitpid($pid, 1) == $pid;
+    $self->_fail('qemu did not start') if time > $end || waitpid($pid, WNOHANG) == $pid;
     sleep 0.05;
   }
-  $self->{qmp} = IO::Socket::UNIX->new(Peer => $sock) or die "$sock: $!\n";
-  $self->_reply;                     # greeting
+  $self->{qmp} = IO::Socket::UNIX->new(Peer => $sock) or $self->_fail("$sock: $!");
+  $self->{qmp}->blocking(0);
+  $self->_reply('the greeting');
   $self->qmp('qmp_capabilities');
   return $self;
 }
 
-sub _reply ($self) {
-  my $fh = $self->{qmp};
-  while(my $line = <$fh>) {
-    my $msg = $self->{json}->decode($line);
-    return $msg if exists $msg->{return} || exists $msg->{error} || exists $msg->{QMP};
+# Stop QEMU, say why, and refuse any further use.
+sub _fail ($self, $why) {
+  $self->{failed} = $why;
+  $self->stop;
+  die "$why (see $self->{dir}/qemu.log)\n";
+}
+
+sub _reply ($self, $what) {
+  my $end = time + $self->{timeout};
+  my $sel = IO::Select->new($self->{qmp});
+  while(1) {
+    while($self->{buf} =~ s/\A([^\n]*)\n//) {
+      my $msg = eval { $self->{json}->decode($1) } // $self->_fail("qmp: bad reply to $what");
+      return $msg if exists $msg->{return} || exists $msg->{error} || exists $msg->{QMP};
+    }
+    my $left = $end - time;
+    $self->_fail("qemu did not answer $what within $self->{timeout} s")
+      if $left <= 0 || !$sel->can_read($left);
+    my $n = sysread $self->{qmp}, $self->{buf}, 65536, length $self->{buf};
+    next if !defined $n && $!{EAGAIN};
+    $self->_fail("qemu closed qmp during $what") unless $n;
   }
-  die "qemu exited (see $self->{dir}/qemu.log)\n";
 }
 
 sub qmp ($self, $cmd, %args) {
-  print { $self->{qmp} } $self->{json}->encode({ execute => $cmd, (%args ? (arguments => \%args) : ()) }), "\n";
-  my $r = $self->_reply;
+  die "qemu has been stopped: $self->{failed}\n" if $self->{failed};
+  my $out = $self->{json}->encode({ execute => $cmd, (%args ? (arguments => \%args) : ()) }) . "\n";
+  my $end = time + $self->{timeout};
+  my $sel = IO::Select->new($self->{qmp});
+  while(length $out) {
+    my $left = $end - time;
+    $self->_fail("qemu did not take qmp $cmd within $self->{timeout} s")
+      if $left <= 0 || !$sel->can_write($left);
+    my $n = syswrite $self->{qmp}, $out;
+    next if !defined $n && $!{EAGAIN};
+    $self->_fail("qmp $cmd: $!") unless defined $n;
+    substr($out, 0, $n) = '';
+  }
+  my $r = $self->_reply("qmp $cmd");
   die "qmp $cmd: $r->{error}{desc}\n" if $r->{error};
   return $r->{return};
 }
 
-sub screen ($self) {
-  my $file = "$self->{dir}/screen.bin";
+sub peek ($self, $addr, $size) {
+  my $file = "$self->{dir}/peek.bin";
   unlink $file;
-  $self->qmp('pmemsave', val => 0xB8000, size => 4000, filename => $file);
+  $self->qmp('pmemsave', val => $addr, size => $size, filename => $file);
   open my $fh, '<:raw', $file or die "$file: $!\n";
   local $/;
-  my $mem = <$fh>;
+  my $mem = <$fh> // '';
+  die "$file: short read\n" unless length $mem == $size;
+  return $mem;
+}
+
+sub screen ($self) {
+  my $mem = $self->peek(0xB8000, 4000);
   my $text = join '', map { substr($mem, $_ * 2, 1) } 0 .. 1999;
   $text =~ tr/\x00-\x1f\x7f-\xff/ /;
   return join "\n", map { substr($text, $_ * 80, 80) =~ s/\s+\z//r } 0 .. 24;
@@ -119,22 +176,35 @@ sub wait_for ($self, $re, $secs) {
 
 my %qcode = (' ' => ['spc'], "\n" => ['ret'], ':' => ['shift', 'semicolon'],
   '+' => ['shift', 'equal'], '-' => ['minus'], '=' => ['equal'], '.' => ['dot'],
-  ',' => ['comma'], '"' => ['shift', 'apostrophe'], '\\' => ['backslash'],
-  '*' => ['shift', '8'], '(' => ['shift', '9'], ')' => ['shift', '0'],
-  '$' => ['shift', '4'], '/' => ['slash'], ';' => ['semicolon']);
+  ',' => ['comma'], '"' => ['shift', 'apostrophe'], "'" => ['apostrophe'],
+  '\\' => ['backslash'], '*' => ['shift', '8'], '(' => ['shift', '9'],
+  ')' => ['shift', '0'], '$' => ['shift', '4'], '/' => ['slash'],
+  ';' => ['semicolon'], '<' => ['shift', 'comma'], '>' => ['shift', 'dot'],
+  '?' => ['shift', 'slash'], '!' => ['shift', '1'], '#' => ['shift', '3'],
+  '%' => ['shift', '5'], '&' => ['shift', '7']);
 
 sub type ($self, $text) {
   for my $c (split //, $text) {
-    my $keys = $qcode{$c} // ($c =~ /^[A-Za-z0-9]$/ ? [lc $c] : die "type: no key for '$c'\n");
-    $self->qmp('send-key', keys => [ map { { type => 'qcode', data => $_ } } @$keys ]);
-    sleep 0.03;
+    my $keys = $qcode{$c} // ($c =~ /^[a-z0-9]$/ ? [$c] : $c =~ /^[A-Z]$/ ? ['shift', lc $c]
+      : die "type: no key for '$c'\n");
+    $self->press(@$keys);
   }
 }
 
-sub DESTROY ($self) {
+sub press ($self, @keys) {
+  my $hold = int($self->{key_hold} * 1000 + 0.5);
+  $self->qmp('send-key', 'hold-time' => $hold, keys => [ map { { type => 'qcode', data => $_ } } @keys ]);
+  sleep $self->{key_hold} * (2 * @keys + 1) + $self->{key_gap};
+}
+
+# Kill QEMU and reap it. Safe to call more than once.
+sub stop ($self) {
   return unless $self->{pid} && delete $live{$self->{pid}};
+  close $self->{qmp} if $self->{qmp};
   kill 'KILL', $self->{pid};
   waitpid $self->{pid}, 0;
 }
+
+sub DESTROY ($self) { $self->stop }
 
 1;

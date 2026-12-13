@@ -1,0 +1,85 @@
+use 5.042;
+use warnings;
+use Test::More;
+use FindBin;
+use lib "$FindBin::Bin/lib", "$FindBin::Bin/../scripts/lib";
+use File::Temp qw( tempdir );
+use JSON::PP;
+use Time::HiRes qw( time );
+use Fake qw( write_file read_file fake );
+use DosVM;
+
+# scripts/lib/DosVM.pm against t/fake/qemu-system-i386, first on PATH.
+my $bin = tempdir(CLEANUP => 1);
+fake('qemu-system-i386', "$bin/qemu-system-i386");
+local $ENV{PATH} = "$bin:$ENV{PATH}";
+
+# A new VM in a fresh directory, with FAKE_QEMU_* from %env; returns the
+# VM, or undef and the error, and the fake's pid.
+sub start (%env) {
+  my $dir = tempdir(CLEANUP => 1);
+  local %ENV = (%ENV, FAKE_QEMU_PID => "$dir/pid", FAKE_QEMU_KEYS => "$dir/keys", %env);
+  my $vm = eval { DosVM->new(dir => $dir, floppy_a => '/dev/null', timeout => 1, key_hold => 0.01, key_gap => 0.01) };
+  my $err = $@;
+  my $pid = -f "$dir/pid" ? read_file("$dir/pid") : undef;
+  return ($vm, $err, $pid, $dir);
+}
+
+sub gone ($pid) { !kill 0, $pid }    # a zombie still counts as there
+
+subtest 'types, presses and reads the screen' => sub {
+  my ($vm, $err, $pid, $dir) = start(FAKE_QEMU_TEXT => 'Ok' . (' ' x 78) . 'B:\\>');
+  ok $vm, 'started' or return diag $err;
+  is $vm->screen, "Ok\nB:\\>" . ("\n" x 23), 'screen: lines, trailing blanks dropped';
+  is length $vm->peek(0x400, 16), 16, 'peek';
+  my $t = time;
+  $vm->type("Aa1\n");
+  $vm->press('ctrl', 'c');
+  # 0.01 s held after each press and release, then 0.01 s: 2 keys 0.06 s,
+  # 1 key 0.04 s.
+  cmp_ok time - $t, '>=', 0.06 + 3 * 0.04 + 0.06, 'waits for each release';
+  my @keys = map { decode_json($_) } split /\n/, read_file("$dir/keys");
+  is_deeply [ map { join '+', map { $_->{data} } @{ $_->{keys} } } @keys ],
+    [ 'shift+a', 'a', '1', 'ret', 'ctrl+c' ], 'keys: capitals shifted, one send-key each';
+  is_deeply [ map { $_->{'hold-time'} } @keys ], [ (10) x 5 ], 'explicit hold time';
+  $vm->stop;
+  ok gone($pid), 'stop kills and reaps qemu';
+};
+
+subtest 'no greeting' => sub {
+  my $t = time;
+  my ($vm, $err, $pid, $dir) = start(FAKE_QEMU => 'silent');
+  ok !$vm, 'new fails';
+  like $err, qr/^qemu did not answer the greeting within 1 s \(see \Q$dir\E\/qemu\.log\)/, 'says why';
+  cmp_ok time - $t, '<', 5, 'promptly';
+  ok gone($pid), 'qemu killed and reaped';
+};
+
+subtest 'no reply to a command' => sub {
+  my ($vm, $err, $pid) = start(FAKE_QEMU => 'mute');
+  ok $vm, 'started' or return diag $err;
+  my $t = time;
+  ok !eval { $vm->screen; 1 }, 'screen fails';
+  like $@, qr/^qemu did not answer qmp pmemsave within 1 s/, 'says why';
+  cmp_ok time - $t, '<', 5, 'promptly';
+  ok gone($pid), 'qemu killed and reaped';
+  ok !eval { $vm->screen; 1 }, 'later calls fail too';
+  like $@, qr/^qemu has been stopped: qemu did not answer qmp pmemsave/, 'saying why';
+};
+
+subtest 'qemu hangs up' => sub {
+  my ($vm, $err, $pid) = start(FAKE_QEMU => 'hang-up');
+  ok $vm, 'started' or return diag $err;
+  ok !eval { $vm->type('a'); 1 }, 'send-key fails';
+  like $@, qr/^qemu closed qmp during qmp send-key/, 'says why';
+  ok gone($pid), 'qemu reaped';
+};
+
+subtest 'unknown key' => sub {
+  my ($vm, $err) = start();
+  ok $vm, 'started' or return diag $err;
+  ok !eval { $vm->type('~'); 1 }, 'type fails';
+  like $@, qr/^type: no key for '~'/, 'says which';
+};
+
+done_testing;

@@ -1,0 +1,54 @@
+#!/usr/bin/env perl
+#
+# Stand-in for qemu-system-i386 in tests of scripts/lib/DosVM.pm. It
+# listens on the -qmp unix socket and speaks enough QMP: the greeting,
+# qmp_capabilities, send-key (appended as JSON lines to FAKE_QEMU_KEYS)
+# and pmemsave (the file is filled with FAKE_QEMU_TEXT, as character and
+# attribute pairs, then blanks). It writes its pid to FAKE_QEMU_PID.
+#
+#   FAKE_QEMU=silent      accept the connection, never send the greeting
+#   FAKE_QEMU=mute        greet and answer qmp_capabilities, then go silent
+#   FAKE_QEMU=hang-up     greet and answer qmp_capabilities, then close
+#
+# Silent, it sleeps until it is killed: a test can check it was.
+
+use 5.042;
+use warnings;
+use IO::Socket::UNIX;
+use JSON::PP;
+
+my ($sock) = map { /^unix:([^,]+)/ ? $1 : () } @ARGV or die "fake qemu: no -qmp unix socket\n";
+my $mode = $ENV{FAKE_QEMU} // '';
+if(my $f = $ENV{FAKE_QEMU_PID}) { open my $fh, '>', $f or die; print $fh $$; close $fh }
+
+my $srv = IO::Socket::UNIX->new(Local => $sock, Listen => 1) or die "$sock: $!\n";
+my $c = $srv->accept or die "accept: $!\n";
+$c->autoflush(1);
+sleep while $mode eq 'silent';
+print $c qq({"QMP": {"version": {}, "capabilities": []}}\n);
+
+my $json = JSON::PP->new->canonical;
+my $commands = 0;
+while(my $line = <$c>) {
+  my $req = $json->decode($line);
+  if(++$commands > 1) {
+    exit 0 if $mode eq 'hang-up';
+    sleep while $mode eq 'mute';
+  }
+  my $cmd = $req->{execute};
+  my $a = $req->{arguments} // {};
+  if($cmd eq 'send-key' && $ENV{FAKE_QEMU_KEYS}) {
+    open my $fh, '>>', $ENV{FAKE_QEMU_KEYS} or die;
+    print $fh $json->encode($a), "\n";
+    close $fh;
+  }
+  if($cmd eq 'pmemsave') {
+    my $text = $ENV{FAKE_QEMU_TEXT} // '';
+    my $mem = join('', map { "$_\x07" } split //, $text);
+    $mem .= " \x07" x (($a->{size} - length $mem) / 2) if length $mem < $a->{size};
+    open my $fh, '>:raw', $a->{filename} or die;
+    print $fh substr($mem, 0, $a->{size});
+    close $fh;
+  }
+  print $c qq({"return": {}}\n);
+}
