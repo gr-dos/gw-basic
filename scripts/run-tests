@@ -70,6 +70,14 @@ sub slurp ($path) {
   return scalar(<$fh>) // '';
 }
 
+# diff -u's output, run without a shell; or why there is none.
+sub diff ($want, $got) {
+  open my $fh, '-|', 'diff', '-u', '--', $want, $got or return "(diff: $!)\n";
+  my $text = do { local $/; <$fh> } // '';
+  close $fh;
+  return $? >> 8 == 1 ? $text : "(diff failed, status $?)\n$text";
+}
+
 sub spew ($path, $data) {
   open my $fh, '>:raw', $path or die "$path: $!\n";
   print $fh $data or die;
@@ -110,8 +118,7 @@ for my $n (@names) {
     my $want = slurp("$tests/$n.OUT");
     if($r->{text} eq $want) { say "ok   $n" }
     else {
-      my $diff = qx{diff -u "$tests/$n.OUT" "$out/$n.txt"};
-      push @fail, "$n: result differs from $n.OUT:\n$diff";
+      push @fail, "$n: result differs from $n.OUT:\n" . diff("$tests/$n.OUT", "$out/$n.txt");
     }
   }
 }
