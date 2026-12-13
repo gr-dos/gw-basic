@@ -36,6 +36,20 @@ subtest 'a fixture DOS cannot name' => sub {
   ok !$made, 'before making anything';
 };
 
+subtest 'a golden misnamed' => sub {
+  my ($status, $out, $made) = run_on(%ok, 'A.png' => '');
+  isnt $status, 0, 'fails';
+  like $out, qr{/t/A\.png: not NAME-SNAP\.png}, 'says so';
+  ok !$made, 'before making anything';
+};
+
+subtest 'a golden of no test' => sub {
+  my ($status, $out, $made) = run_on(%ok, 'B-SNAP.png' => '');
+  isnt $status, 0, 'fails';
+  like $out, qr{/t/B-SNAP\.png: no test B\.BAS}, 'says so';
+  ok !$made, 'before making anything';
+};
+
 subtest 'no .OUT' => sub {
   my ($status, $out) = run_on('A.BAS' => "10 SYSTEM\n");
   isnt $status, 0, 'fails';

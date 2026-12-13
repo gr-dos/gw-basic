@@ -6,9 +6,10 @@ use FindBin;
 use lib "$FindBin::Bin/lib";
 use File::Basename qw( basename );
 use DosVM;
-use GrDos qw( test_floppy hd_image save_screen @HD_CHS );
+use GrDos qw( test_floppy hd_image hd_files save_screen @HD_CHS );
 use Harness qw( run_bat run_id watch );
 use OutDir qw( reset_outdir );
+use Snap qw( bsave_data render png_write png_read compare diff_image );
 
 # ABSTRACT: Run .BAS tests under GR-DOS in QEMU; results come back on COM1
 
@@ -37,11 +38,26 @@ Ctrl-C and C<SYSTEM>, so that F<RUN.BAT> goes on; if that cannot be done
 safely, the run stops (C<watch> in F<Harness.pm>). The whole run has a
 limit too, 60 seconds and 40 a test.
 
-Then each result must match its F<.OUT> exactly. OUTDIR gets the COM1 log
+Then each result must match its F<.OUT> exactly, and each screen the test
+saved must match its golden. A test saves a screen SNAP with C<BSAVE>,
+video memory and then the BIOS's video state:
+
+ DEF SEG=&HB800: BSAVE "SNAP.SCR",0,&H4000
+ DEF SEG=&H40: BSAVE "SNAP.VID",&H49,30
+
+After the run each F<SNAP.SCR> in the test's directory, with its
+F<SNAP.VID>, is drawn as a PNG (C<render> in F<scripts/lib/Snap.pm>),
+F<OUTDIR/NAME-SNAP.png>, which must match F<TESTDIR/NAME-SNAP.png> pixel
+for pixel; if not, F<OUTDIR/NAME-SNAP-diff.png> shows where. A screen
+without a golden fails, and so does a golden without a screen. To make a
+golden, check the PNG by eye and copy it to TESTDIR.
+
+OUTDIR gets the COM1 log
 (F<serial.log>), each result (F<NAME.txt>), the last screen
 (F<screen.txt>) and QEMU's messages (F<qemu.log>). It fails if any test
 fails, hung, could not remove an old F<RESULT.TXT> or never reported, or
-the run stopped before C<DONE>. Needs C<qemu-system-i386> and mtools.
+the run stopped before C<DONE>, or a screen fails. Needs
+C<qemu-system-i386> and mtools.
 
 =cut
 
@@ -60,6 +76,14 @@ for my $n (@names) {
     $name ne "$n.BAS" or die "$f: a fixture cannot be the test program\n";
     push $fixtures{$n}->@*, [ $name, $f ];
   }
+}
+my %golden;    # each test's screens: SNAP => path
+my %is_test = map { $_ => 1 } @names;
+for my $f (sort glob "$tests/*.png") {
+  my ($n, $s) = basename($f) =~ /^([A-Z0-9_]{1,8})-([A-Z0-9_]{1,8})\.png\z/
+    or die "$f: not NAME-SNAP.png, each an 8.3 upper-case name\n";
+  $is_test{$n} or die "$f: no test $n.BAS\n";
+  $golden{$n}{$s} = $f;
 }
 $out = reset_outdir($out, 'run-tests');
 my $TEST_SECS = 20;    # a test's time from its START to its result
@@ -115,16 +139,38 @@ for my $n (@names) {
   elsif($r->{stale}) { push @fail, "$n: could not remove an old RESULT.TXT, so did not run" }
   else {
     spew("$out/$n.txt", $r->{text});
+    my @why = screens($n);
     my $want = slurp("$tests/$n.OUT");
-    if($r->{text} eq $want) { say "ok   $n" }
-    else {
-      push @fail, "$n: result differs from $n.OUT:\n" . diff("$tests/$n.OUT", "$out/$n.txt");
-    }
+    unshift @why, "$n: result differs from $n.OUT:\n" . diff("$tests/$n.OUT", "$out/$n.txt") if $r->{text} ne $want;
+    if(@why) { push @fail, @why }
+    else { say "ok   $n" }
   }
+}
+
+# Check test N's saved screens against its goldens; why not, if they fail.
+sub screens ($n) {
+  my $files = eval { hd_files("$out/c.img", "T/$n") } // return "$n: could not read its files back: $@";
+  my %snap = map { /^([A-Z0-9_]+)\.SCR\z/ ? ($1 => 1) : () } keys %$files;
+  my @why;
+  for my $s (sort keys %snap) {
+    my $png = "$out/$n-$s.png";
+    my $img = eval {
+      render(bsave_data($files->{"$s.SCR"}), bsave_data($files->{"$s.VID"} // die "no $s.VID\n"));
+    } // do { push @why, "$n: screen $s: $@" =~ s/\n\z//r; next };
+    png_write($png, $img);
+    my $gold = $golden{$n}{$s} // do { push @why, "$n: screen $s has no golden $n-$s.png (see $png)"; next };
+    my $want = png_read($gold);
+    my $diff = compare($want, $img) // next;
+    png_write("$out/$n-$s-diff.png", diff_image($want, $img)) if $want->{w} == $img->{w} && $want->{h} == $img->{h};
+    push @why, "$n: screen $s differs from $n-$s.png: $diff (see $png and $n-$s-diff.png)";
+  }
+  push @why, map { "$n: saved no screen $_ for its golden $n-$_.png" } grep { !$snap{$_} } sort keys(($golden{$n} // {})->%*);
+  return @why;
 }
 if(@fail || $w->{stopped}) {
   say "FAIL $_" for @fail;
   say "FAIL the run stopped: $w->{stopped} (see $out/screen.txt)" if $w->{stopped};
-  die sprintf "run-tests: %d of %d tests FAILED\n", scalar @fail, scalar @names;
+  my %failed = map { /^([^:]+):/ ? ($1 => 1) : () } @fail;    # a test may fail more than one way
+  die sprintf "run-tests: %d of %d tests FAILED\n", scalar keys %failed, scalar @names;
 }
 say "run-tests: all ", scalar @names, " tests passed (COM1 log in $serial)";
