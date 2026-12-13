@@ -52,13 +52,13 @@ Upstream does not assemble with any available assembler as published. `scripts/p
 
 With these rules, all 34 modules assemble with GR-DOS's JWasm (`-Zm -Zj -fpc`) without errors. One warning remains: `SCNDRV.ASM(2284)` uses the text macro `SCROL2` before it is defined.
 
-The same prepared tree also assembles with MASM 5.10 (`make reference`, under DOSBox-X), which needed only `quote-arg`. MASM gives one warning: `GWEVAL.ASM(452): warning A4057: Illegal size for operand`, on `MOV DX,OFFSET 256*100+OPCNT`. Two MASM builds give identical objects.
+The same prepared tree also assembles with MASM 5.10 (`make reference`, under DOSBox-X), which needed only `quote-arg`. MASM gives one warning: `GWEVAL.ASM(452): warning A4057: Illegal size for operand`, on `MOV DX,OFFSET 256*100+OPCNT`. Two MASM builds give identical objects, and LINK identical executables.
 
 `t/prepare-tree.t` tests each rule on small examples, including text inside quotes and comments, which no rule touches. `t/golden/` holds the expected `PREPARE.LOG` and a SHA-256 of every prepared file, and `make check` fails if the prepared tree differs from it, so any change to the output shows up in review. `make golden` updates it after a deliberate change.
 
-The rules are meant to change no generated code, only spelling. `abs-extrn` changes the frame a fixup names, not the value Microsoft's LINK gives it. `make check-reference` checks that MASM and JWasm agree on the prepared tree. MASM's objects cannot be compared byte for byte with JWasm's, because MASM leaves near calls and constant offsets to fixups that JWasm resolves itself. So `scripts/link-compare` links each set with `wlink`, in the same order and with the same one-`RET` stand-ins for the 63 missing routines, and requires identical executables. They are: 47,064 bytes. The two warnings above make no difference to the code.
+The rules are meant to change no generated code, only spelling. `abs-extrn` changes the frame a fixup names, not the value Microsoft's LINK gives it. `make check-reference` checks that MASM and JWasm agree on the prepared tree. MASM's objects cannot be compared byte for byte with JWasm's, because MASM leaves near calls and constant offsets to fixups that JWasm resolves itself. So `scripts/link-compare` links `GWBASIC.EXE` from each set, our OEM modules (`src/oem/`) included, with `wlink` in the same order (`scripts/link-gwbasic`), and requires identical executables. They are: 48,104 bytes. The two warnings above make no difference to the code.
 
-This shows the two assemblers generate the same code from the prepared tree. It does not prove that the prepared tree means what the 1983 source meant to Microsoft's own assembler, which no longer exists. The rules keep to changes of spelling for that reason. When the OEM layer exists, the comparison moves to the real `GWBASIC.EXE`, linked by LINK on the MASM side (M2).
+This shows the two assemblers generate the same code from the prepared tree. It does not prove that the prepared tree means what the 1983 source meant to Microsoft's own assembler, which no longer exists. The rules keep to changes of spelling for that reason. The reference build also links `GWBASIC.EXE` with Microsoft's LINK (48,592 bytes); comparing that with `wlink`'s, whose header and layout differ, is M2's.
 
 ## What is missing: the OEM layer
 

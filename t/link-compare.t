@@ -6,57 +6,61 @@ use FindBin;
 use lib "$FindBin::Bin/lib";
 use Fake qw( checkout write_file read_file run fake );
 
-# scripts/link-compare in a fake checkout, with t/fake/jwasm as the
-# assembler and t/fake/wlink as the linker.
-my $co = checkout('link-compare');
-fake('jwasm', "$co/bin/jwasm");
+# scripts/link-compare in a fake checkout, linking through the real
+# scripts/link-gwbasic with t/fake/wlink, whose "executable" is the listed
+# objects concatenated.
+my $co = checkout('link-compare', 'link-gwbasic', 'lib/link-order.sh');
 fake('wlink', "$co/watcom/binl64/wlink");
-my %env = (JWASM_EXE => "$co/bin/jwasm", WATCOM => "$co/watcom");
+my %env = (WATCOM => "$co/watcom");
 
-write_file("$co/symbols.md", "| `FOO` | routine | A |\n| `BAR` | routine | B |\n");
-# The prepared source: modules A and B.
+# The prepared source, as few modules as the link order allows, and ours.
 my $src = "$co/build/src";
-write_file("$src/$_", '') for qw( A.ASM B.ASM X.H );
+write_file("$src/$_", '') for qw( GWDATA.ASM B.ASM ITSA86.ASM BIBOOT.ASM X.H );
+my $oem = "$co/src/oem";
+write_file("$oem/OEMA.ASM", '');
 
-# Two object directories with the given contents.
+my %good = (GWDATA => 'g', B => 'b', ITSA86 => 'i', BIBOOT => 'z');
+
+# Four object directories, MASM's and JWasm's for each source directory,
+# holding the given objects. A value that is a hash gives each set its own.
 sub objs (%objs) {
   state $n = 0;
   $n++;
+  my @dirs;
   for my $set (qw( masm jwasm )) {
+    for my $part (qw( ms oem )) {
+      my $dir = "$co/obj$n/$set/$part";
+      make_path($dir);
+      push @dirs, $dir;
+    }
     for my $m (sort keys %objs) {
       my $data = $objs{$m};
       $data = $data->{$set} if ref $data;
-      write_file("$co/obj$n/$set/$m.OBJ", $data) if defined $data;
+      next unless defined $data;
+      write_file("$co/obj$n/$set/" . ($m =~ /^OEM/ ? 'oem' : 'ms') . "/$m.OBJ", $data);
     }
   }
-  return ("$co/obj$n/masm", "$co/obj$n/jwasm");
+  return @dirs;    # masm ms, masm oem, jwasm ms, jwasm oem
 }
 
-sub compare ($masm, $jwasm, %more) {
-  run({ %env, %more }, "$co/scripts/link-compare", "$co/symbols.md", $src, $masm, $jwasm, "$co/build/work");
+sub compare ($dirs, %more) {
+  run({ %env, %more }, "$co/scripts/link-compare", $src, $oem, @$dirs, "$co/build/work");
 }
 
 subtest 'identical objects' => sub {
-  my ($status, $out) = compare(objs(A => 'a', B => 'b'));
+  my ($status, $out) = compare([ objs(%good, OEMA => 'o') ]);
   is $status, 0, 'pass' or diag $out;
-  like $out, qr/identical executables \(\d+ bytes, 2 modules\)/, 'says so';
-  like read_file("$co/build/work/masm/TRIAL.EXE"), qr/^ab.*FOO.*BAR/s,
-    'objects linked in order, then the stand-ins';
-};
-
-subtest "the caller's JWASM does not reach jwasm" => sub {
-  # t/fake/jwasm fails if JWASM is set, as the real one would take options from it.
-  my ($status, $out) = compare(objs(A => 'a', B => 'b'), JWASM => '-Zf');
-  is $status, 0, 'pass' or diag $out;
+  like $out, qr/identical executables \(5 bytes, 4 \+ 1 modules\)/, 'says so';
+  is read_file("$co/build/work/masm/GWBASIC.EXE"), 'gboiz', 'linked in start-up order';
 };
 
 subtest 'different objects' => sub {
-  my ($status, $out) = compare(objs(A => 'a', B => { masm => 'bxx', jwasm => 'cxx' }));
+  my ($status, $out) = compare([ objs(%good, OEMA => { masm => 'oxx', jwasm => 'pxx' }) ]);
   isnt $status, 0, 'fail';
   like $out, qr/executables differ: MASM's is (\d+) bytes, JWasm's \1; 1 of the first \1 bytes differ/,
     'same size: counts the differing bytes';
 
-  ($status, $out) = compare(objs(A => 'a', B => { masm => 'b', jwasm => 'bxy' }));
+  ($status, $out) = compare([ objs(%good, B => { masm => 'b', jwasm => 'bxy' }, OEMA => 'o') ]);
   isnt $status, 0, 'longer: fail';
   like $out, qr/MASM's is (\d+) bytes, JWasm's (\d+); \d+ of the first \1 bytes differ/,
     'different sizes: reports both, and counts within the shorter';
@@ -64,42 +68,44 @@ subtest 'different objects' => sub {
   is $j - $m, 2, 'sizes are right';
 };
 
-subtest 'inventories must match the source' => sub {
+subtest 'inventories must match the sources' => sub {
   my %bad = (
-    'the same module missing from both' => [ { A => 'a' },                           qr/obj\d+\/masm does not hold.*\n  missing: B\.OBJ/ ],
-    'a module missing from one'        => [ { A => 'a', B => { masm => 'b' } },     qr/jwasm does not hold.*\n  missing: B\.OBJ/ ],
-    'an extra module'                  => [ { A => 'a', B => 'b', C => 'c' },       qr/masm does not hold.*\n  extra: C\.OBJ/ ],
+    'the same module missing from both' => [ { %good, B => undef, OEMA => 'o' },      qr/masm\/ms does not hold.*\n  missing: B\.OBJ/ ],
+    'a module missing from one'        => [ { %good, B => { masm => 'b' }, OEMA => 'o' }, qr/jwasm\/ms does not hold.*\n  missing: B\.OBJ/ ],
+    'an extra module'                  => [ { %good, C => 'c', OEMA => 'o' },          qr/masm\/ms does not hold.*\n  extra: C\.OBJ/ ],
+    'one of ours missing'              => [ { %good },                                 qr/masm\/oem does not hold.*\n  missing: OEMA\.OBJ/ ],
+    'one of ours extra'                => [ { %good, OEMA => 'o', OEMB => 'p' },       qr/masm\/oem does not hold.*\n  extra: OEMB\.OBJ/ ],
   );
   for my $name (sort keys %bad) {
     my ($objs, $re) = $bad{$name}->@*;
-    my ($status, $out) = compare(objs(%$objs));
+    my ($status, $out) = compare([ objs(%$objs) ]);
     isnt $status, 0, "$name: fails";
     like $out, $re, "$name: says which";
   }
 
-  my ($masm, $jwasm) = objs();
-  make_path($masm, $jwasm);
-  my ($status, $out) = compare($masm, $jwasm);
+  my @dirs = objs();
+  my ($status, $out) = compare(\@dirs);
   isnt $status, 0, 'no objects: fails';
-  like $out, qr/missing: A\.OBJ\n  missing: B\.OBJ/, 'no objects: says which';
+  like $out, qr/missing: B\.OBJ\n  missing: BIBOOT\.OBJ/, 'no objects: says which';
 
-  ($status, $out) = compare("$co/missing", $jwasm);
+  $dirs[0] = "$co/missing";
+  ($status, $out) = compare(\@dirs);
   isnt $status, 0, 'a missing directory fails';
 };
 
 subtest 'linker failure' => sub {
-  my ($status, $out) = compare(objs(A => 'a', B => 'b'), FAKE_WLINK_FAIL => 1);
+  my ($status, $out) = compare([ objs(%good, OEMA => 'o') ], FAKE_WLINK_FAIL => 1);
   isnt $status, 0, 'fail';
-  like $out, qr/E2028.*\n.*masm link failed/s, "shows the linker's output";
+  like $out, qr/E2028.*\n.*link failed.*\n.*link of MASM's objects failed/s, "shows the linker's output";
 };
 
 subtest 'unsafe work directories are refused' => sub {
-  my ($masm, $jwasm) = objs(A => 'a', B => 'b');
+  my @dirs = objs(%good, OEMA => 'o');
   write_file("$co/upstream/GWMAIN.ASM", 'source');
   write_file("$co/build/mine/keep", 'mine');
   for([ $co, 'the checkout' ], [ "$co/upstream", 'upstream/' ], [ "$co/build/mine", 'an unmarked directory' ]) {
     my ($dir, $name) = @$_;
-    my ($status, $out) = run({ %env }, "$co/scripts/link-compare", "$co/symbols.md", $src, $masm, $jwasm, $dir);
+    my ($status, $out) = run({ %env }, "$co/scripts/link-compare", $src, $oem, @dirs, $dir);
     isnt $status, 0, "refuses $name";
     like $out, qr/^link-compare: /m, 'says so';
   }

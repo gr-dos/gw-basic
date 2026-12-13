@@ -127,10 +127,11 @@ reference: $(SRC)/PREPARE.LOG
 	scripts/reference-build --check $(SRC) src/oem $(MASM) \
 	  || scripts/reference-build $(SRC) src/oem $(MASM)
 
-# Until the OEM layer exists, the 63 missing routines are stand-ins
-# (scripts/link-compare); then this compares the real GWBASIC.EXE.
-check-reference: reference $(OBJ)/.stamp $(TOOLS)
-	. ./$(TOOLS) && scripts/link-compare docs/symbols.md $(SRC) $(MASM)/OBJ $(OBJ) build/link-compare
+# MASM's objects and JWasm's, each linked into GWBASIC.EXE by wlink, must
+# give identical executables.
+check-reference: reference $(OBJ)/.stamp $(OEMOBJ)/.stamp $(TOOLS)
+	. ./$(TOOLS) && scripts/link-compare $(SRC) src/oem $(MASM)/OBJ $(MASM)/OEMOBJ \
+	  $(OBJ) $(OEMOBJ) build/link-compare
 
 smoke-reference: reference
 	scripts/smoke-test $(MASM)/GWBASIC.EXE build/smoke-masm
