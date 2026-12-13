@@ -69,7 +69,7 @@ overlap the last ones' release, and what has been sent has been typed.
 =cut
 
 my %live;
-END { kill 'KILL', $_ for keys %live; waitpid $_, 0 for keys %live }
+END { local $?; kill 'KILL', $_ for keys %live; waitpid $_, 0 for keys %live }   # keep the exit status
 
 sub new ($class, %args) {
   my $dir = $args{dir} // die "dir required\n";
@@ -200,6 +200,7 @@ sub press ($self, @keys) {
 # Kill QEMU and reap it. Safe to call more than once.
 sub stop ($self) {
   return unless $self->{pid} && delete $live{$self->{pid}};
+  local $?;    # waitpid sets it; an exiting program's status must stand
   close $self->{qmp} if $self->{qmp};
   kill 'KILL', $self->{pid};
   waitpid $self->{pid}, 0;

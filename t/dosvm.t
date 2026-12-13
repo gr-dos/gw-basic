@@ -75,6 +75,17 @@ subtest 'qemu hangs up' => sub {
   ok gone($pid), 'qemu reaped';
 };
 
+subtest 'exit status kept' => sub {
+  # QEMU still running at exit: END kills and reaps it, which must not
+  # change the program's exit status.
+  my $dir = tempdir(CLEANUP => 1);
+  local $ENV{FAKE_QEMU_PID} = "$dir/pid";
+  system($^X, "-I$FindBin::Bin/../scripts/lib", '-MDosVM', '-e',
+    'our $vm = DosVM->new(dir => shift, floppy_a => "/dev/null", timeout => 1); exit 3', $dir);
+  is $? >> 8, 3, 'exit 3';
+  ok gone(read_file("$dir/pid")), 'qemu killed and reaped';
+};
+
 subtest 'unknown key' => sub {
   my ($vm, $err) = start();
   ok $vm, 'started' or return diag $err;
