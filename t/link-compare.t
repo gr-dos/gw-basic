@@ -45,9 +45,17 @@ subtest 'identical objects' => sub {
 };
 
 subtest 'different objects' => sub {
-  my ($status, $out) = compare(objs(A => 'a', B => { masm => 'b', jwasm => 'c' }));
+  my ($status, $out) = compare(objs(A => 'a', B => { masm => 'bxx', jwasm => 'cxx' }));
   isnt $status, 0, 'fail';
-  like $out, qr/executables differ/, 'says so';
+  like $out, qr/executables differ: MASM's is (\d+) bytes, JWasm's \1; 1 of the first \1 bytes differ/,
+    'same size: counts the differing bytes';
+
+  ($status, $out) = compare(objs(A => 'a', B => { masm => 'b', jwasm => 'bxy' }));
+  isnt $status, 0, 'longer: fail';
+  like $out, qr/MASM's is (\d+) bytes, JWasm's (\d+); \d+ of the first \1 bytes differ/,
+    'different sizes: reports both, and counts within the shorter';
+  my ($m, $j) = $out =~ /MASM's is (\d+) bytes, JWasm's (\d+)/;
+  is $j - $m, 2, 'sizes are right';
 };
 
 subtest 'inventories must match the source' => sub {

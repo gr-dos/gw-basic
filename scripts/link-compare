@@ -77,9 +77,17 @@ for set in masm jwasm; do
   )
 done
 
-if ! cmp -s "$work/masm/TRIAL.EXE" "$work/jwasm/TRIAL.EXE"; then
-  echo "$0: MASM and JWasm executables differ ($(cmp -l "$work/masm/TRIAL.EXE" "$work/jwasm/TRIAL.EXE" | wc -l) bytes); first differences:" >&2
-  cmp -l "$work/masm/TRIAL.EXE" "$work/jwasm/TRIAL.EXE" | head -10 >&2 || true
+a="$work/masm/TRIAL.EXE"
+b="$work/jwasm/TRIAL.EXE"
+if ! cmp -s "$a" "$b"; then
+  # cmp -l lists differences only where both files have bytes.
+  size_a=$(wc -c < "$a")
+  size_b=$(wc -c < "$b")
+  shorter=$((size_a < size_b ? size_a : size_b))
+  echo "$0: MASM and JWasm executables differ: MASM's is $size_a bytes, JWasm's $size_b;" \
+    "$(cmp -l "$a" "$b" 2>/dev/null | wc -l) of the first $shorter bytes differ" >&2
+  echo "first differences (offset, then octal MASM and JWasm bytes):" >&2
+  cmp -l "$a" "$b" 2>/dev/null | head -10 >&2 || true
   echo "maps: $work/masm/TRIAL.MAP $work/jwasm/TRIAL.MAP" >&2
   exit 1
 fi
