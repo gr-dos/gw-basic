@@ -46,15 +46,29 @@ modules=$(cd "$out/SRC" && ls *.ASM | sed 's/\.ASM$//')
 
 dosbox-x -version 2>&1 | head -1 > "$out/dosbox-x.version"
 
+# Exits explicitly after the batch. A hang is killed after the timeout
+# (and SIGKILLed 10 s later if need be).
+dosbox_status=0
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
-timeout "$timeout_secs" dosbox-x -silent -nogui -nomenu -defaultconf \
+timeout -k 10 "$timeout_secs" dosbox-x -silent -nogui -nomenu -defaultconf \
   -set "cpu cycles=max" \
   -set "dos ver=5.0" \
   -set "dos lfn=false" \
   -c "mount c \"$out\"" \
   -c "c:" \
   -c "call BUILD.BAT" \
-  > "$out/dosbox-x.log" 2>&1 || true
+  -c "exit" \
+  > "$out/dosbox-x.log" 2>&1 || dosbox_status=$?
+
+case $dosbox_status in
+  0) ;;
+  124|137)
+    echo "reference build: FAILED, dosbox-x timed out after ${timeout_secs} s (M1_TIMEOUT; see $out/dosbox-x.log)" >&2
+    exit 1 ;;
+  *)
+    echo "reference build: FAILED, dosbox-x exited with status $dosbox_status (see $out/dosbox-x.log)" >&2
+    exit 1 ;;
+esac
 
 status=$(tr -d '\r\n' < "$out/STATUS.TXT" 2>/dev/null || echo MISSING)
 
