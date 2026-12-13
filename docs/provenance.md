@@ -55,7 +55,9 @@ The same prepared tree also assembles with MASM 5.10 (`make reference`, under DO
 
 `t/prepare-tree.t` tests each rule on small examples, including text inside quotes and comments, which no rule touches. `t/golden/` holds the expected `PREPARE.LOG` and a SHA-256 of every prepared file, and `make check` fails if the prepared tree differs from it, so any change to the output shows up in review. `make golden` updates it after a deliberate change.
 
-The rules are meant to change no generated code, only spelling. That has not been proved yet. M1's MASM reference build and M2's byte comparison are where it gets checked. MASM 5.10 may need its own subset of these rules, or more.
+The rules are meant to change no generated code, only spelling. `make check-reference` checks that MASM and JWasm agree on the prepared tree. MASM's objects cannot be compared byte for byte with JWasm's, because MASM leaves near calls and constant offsets to fixups that JWasm resolves itself. So `scripts/link-compare` links each set with `wlink`, in the same order and with the same one-`RET` stand-ins for the 63 missing routines, and requires identical executables. They are: 47,064 bytes. The two warnings above make no difference to the code.
+
+This shows the two assemblers generate the same code from the prepared tree. It does not prove that the prepared tree means what the 1983 source meant to Microsoft's own assembler, which no longer exists. The rules keep to changes of spelling for that reason. When the OEM layer exists, the comparison moves to the real `GWBASIC.EXE`, linked by LINK on the MASM side (M2).
 
 ## What is missing: the OEM layer
 

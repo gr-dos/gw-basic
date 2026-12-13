@@ -1,0 +1,73 @@
+#!/bin/sh
+#
+# Check that MASM and JWasm generate the same code for the upstream modules
+# (docs/DESIGN.md, M1). Objects cannot be compared directly: MASM leaves
+# near calls and constant offsets to fixups that JWasm resolves itself. So
+# both sets are linked with the same linker (wlink), in the same order, with
+# the same stand-ins for the OEM routines that do not exist yet, and the two
+# executables must be byte-identical.
+#
+# The stand-ins are one RET per symbol listed in docs/symbols.md, assembled
+# by JWasm into a module of their own linked last. This is a stop-gap until
+# the OEM layer exists and the real GWBASIC.EXE can be compared.
+#
+# Needs JWASM_EXE and WATCOM (source build/tools.env).
+#
+# usage: scripts/link-compare SYMBOLS.md MASM_OBJDIR JWASM_OBJDIR WORKDIR
+
+set -eu
+
+[ $# -eq 4 ] || { echo "usage: $0 SYMBOLS.md MASM_OBJDIR JWASM_OBJDIR WORKDIR" >&2; exit 2; }
+: "${JWASM_EXE:?source build/tools.env}" "${WATCOM:?source build/tools.env}"
+# Absolute paths, as the links run in subdirectories of WORKDIR.
+symbols=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+masm=$(cd "$2" && pwd)
+jwasm=$(cd "$3" && pwd)
+work=$4
+
+list() { (cd "$1" && ls | grep '\.OBJ$' | LC_ALL=C sort); }
+masm_list=$(list "$masm")
+jwasm_list=$(list "$jwasm")
+[ -n "$masm_list" ] || { echo "$0: no objects in $masm" >&2; exit 1; }
+if [ "$masm_list" != "$jwasm_list" ]; then
+  echo "$0: $masm and $jwasm hold different modules" >&2
+  exit 1
+fi
+
+rm -rf "$work"
+mkdir -p "$work/masm" "$work/jwasm"
+work=$(cd "$work" && pwd)
+
+{
+  printf "CSEG\tSEGMENT PUBLIC 'CODESG'\r\n"
+  sed -n 's/^| `\([^`]*\)` |.*/\1/p' "$symbols" | while read -r s; do
+    printf '\tPUBLIC\t%s\r\n%s:\tRET\r\n' "$s" "$s"
+  done
+  printf 'CSEG\tENDS\r\n\tEND\r\n'
+} > "$work/STUBS.ASM"
+(cd "$work" && "$JWASM_EXE" -q -Zm -Zj -FoSTUBS.OBJ STUBS.ASM)
+
+for set in masm jwasm; do
+  eval "objs=\$$set"
+  cp "$objs"/*.OBJ "$work/STUBS.OBJ" "$work/$set/"
+  (
+    cd "$work/$set"
+    {
+      echo 'format dos'
+      echo 'name TRIAL.EXE'
+      echo 'option quiet, dosseg, map=TRIAL.MAP'
+      echo "$masm_list" | sed 's/^/file /'
+      echo 'file STUBS.OBJ'
+    } > trial.lnk
+    "$WATCOM/binl64/wlink" @trial.lnk > link.out 2>&1 \
+      || { cat link.out >&2; echo "$0: $set link failed" >&2; exit 1; }
+  )
+done
+
+if ! cmp -s "$work/masm/TRIAL.EXE" "$work/jwasm/TRIAL.EXE"; then
+  echo "$0: MASM and JWasm executables differ ($(cmp -l "$work/masm/TRIAL.EXE" "$work/jwasm/TRIAL.EXE" | wc -l) bytes); first differences:" >&2
+  cmp -l "$work/masm/TRIAL.EXE" "$work/jwasm/TRIAL.EXE" | head -10 >&2 || true
+  echo "maps: $work/masm/TRIAL.MAP $work/jwasm/TRIAL.MAP" >&2
+  exit 1
+fi
+echo "MASM and JWasm objects link to identical executables ($(wc -c < "$work/masm/TRIAL.EXE") bytes, $(echo "$masm_list" | wc -l) modules)"

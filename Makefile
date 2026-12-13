@@ -13,6 +13,8 @@
 # Local only, never in CI (needs dosbox-x; see scripts/reference-build):
 #
 #   make reference       assemble every module with MASM 5.10 under DOSBox-X
+#   make check-reference check that MASM's and JWasm's objects link to
+#                        identical executables
 
 SRC      := build/src
 OBJ      := build/analysis
@@ -21,7 +23,7 @@ TOOLS    := build/tools.env
 JWFLAGS  := -q -Zm -Zj -fpc
 
 .PHONY: all prepare analysis symbols check test check-upstream check-prepare \
-        check-symbols golden reference clean FORCE
+        check-symbols golden reference check-reference clean FORCE
 
 # A recipe that fails or is interrupted must not leave a target that looks current.
 .DELETE_ON_ERROR:
@@ -94,6 +96,11 @@ reference: $(MASM)/manifest.sha256
 $(MASM)/manifest.sha256: $(SRC)/PREPARE.LOG scripts/reference-build scripts/fetch-grdos
 	scripts/reference-build $(SRC) $(MASM)
 
+# Until the OEM layer exists, the 63 missing routines are stand-ins
+# (scripts/link-compare); then this compares the real GWBASIC.EXE.
+check-reference: $(MASM)/manifest.sha256 $(OBJ)/.stamp $(TOOLS)
+	. ./$(TOOLS) && scripts/link-compare docs/symbols.md $(MASM)/OBJ $(OBJ) build/link-compare
+
 clean:
 	rm -rf $(SRC) $(OBJ) $(MASM) $(TOOLS) build/symbols.md build/*-undefined.txt \
-	  build/prepared.sha256
+	  build/prepared.sha256 build/link-compare
