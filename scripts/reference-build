@@ -24,9 +24,9 @@ timeout_secs=${M1_TIMEOUT:-600}
 command -v dosbox-x > /dev/null || { echo "$0: dosbox-x not found" >&2; exit 1; }
 grdos=$("$root/scripts/fetch-grdos")
 
-rm -rf "$out"
+# Refuses, deleting nothing, unless OUTDIR is safe to delete (OutDir.pm).
+out=$("$root/scripts/reset-outdir" reference-build "$out")
 mkdir -p "$out/SRC" "$out/OBJ" "$out/LOG" "$out/TOOLS"
-out=$(cd "$out" && pwd)
 cp "$grdos/v4.0/src/TOOLS/MASM.EXE" "$out/TOOLS/"
 for f in "$src"/*.ASM "$src"/*.H "$src/GIO86U" "$src/MSDOSU"; do
   cp "$f" "$out/SRC/"

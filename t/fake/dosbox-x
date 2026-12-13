@@ -1,0 +1,56 @@
+#!/usr/bin/env perl
+#
+# Stand-in for dosbox-x in tests of scripts/reference-build. It runs the
+# BUILD.BAT that reference-build writes: for each MASM line, it writes the
+# object (the source, prefixed) and a log saying there were no errors.
+#
+# Its behaviour is changed by environment variables:
+#
+#   FAKE_DOSBOX_SKIP=M     write no object or log for module M
+#   FAKE_DOSBOX_SEVERE=M   module M's log reports a severe error
+#   FAKE_DOSBOX_HANG=1     never exit, as if waiting for input
+#   FAKE_DOSBOX_EXIT=N     do the work, then exit with status N
+#
+# Like the real one when no "exit" command follows the batch, it also never
+# exits unless one of its -c commands is "exit".
+
+use 5.042;
+use warnings;
+
+if(@ARGV == 1 && $ARGV[0] eq '-version') {
+  say 'DOSBox-X version fake';
+  exit 0;
+}
+
+my @cmds;
+for my $i (0 .. $#ARGV - 1) {
+  push @cmds, $ARGV[$i + 1] if $ARGV[$i] eq '-c';
+}
+my ($dir) = map { /^mount c "(.*)"$/ ? $1 : () } @cmds or die "fake dosbox-x: no mount\n";
+
+sleep 1 while $ENV{FAKE_DOSBOX_HANG};
+
+sub put ($path, $data) {
+  open my $fh, '>:raw', $path or die "$path: $!";
+  print $fh $data;
+  close $fh or die;
+}
+
+open my $bat, '<', "$dir/BUILD.BAT" or die "$dir/BUILD.BAT: $!";
+while(my $line = <$bat>) {
+  if($line =~ /MASM (\w+)\.ASM,C:\\OBJ\\(\w+)\.OBJ,NUL,NUL; >C:\\LOG\\(\w+)\.LOG/) {
+    my $m = $1;
+    next if ($ENV{FAKE_DOSBOX_SKIP} // '') eq $m;
+    open my $src, '<:raw', "$dir/SRC/$m.ASM" or die "$m.ASM: $!";
+    local $/;
+    put("$dir/OBJ/$m.OBJ", "obj:" . <$src>);
+    my $severe = ($ENV{FAKE_DOSBOX_SEVERE} // '') eq $m ? 1 : 0;
+    put("$dir/LOG/$m.LOG", "\r\n      0 Warning Errors\r\n      $severe Severe  Errors\r\n");
+  }
+  elsif($line =~ /^echo OK>C:\\STATUS\.TXT/) {
+    put("$dir/STATUS.TXT", "OK\r\n");
+  }
+}
+
+sleep 1 until grep { lc eq 'exit' } @cmds;
+exit($ENV{FAKE_DOSBOX_EXIT} // 0);

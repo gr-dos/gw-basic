@@ -19,6 +19,7 @@ set -eu
 
 [ $# -eq 4 ] || { echo "usage: $0 SYMBOLS.md MASM_OBJDIR JWASM_OBJDIR WORKDIR" >&2; exit 2; }
 : "${JWASM_EXE:?source build/tools.env}" "${WATCOM:?source build/tools.env}"
+root=$(cd "$(dirname "$0")/.." && pwd)
 # Absolute paths, as the links run in subdirectories of WORKDIR.
 symbols=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 masm=$(cd "$2" && pwd)
@@ -34,9 +35,9 @@ if [ "$masm_list" != "$jwasm_list" ]; then
   exit 1
 fi
 
-rm -rf "$work"
+# Refuses, deleting nothing, unless WORKDIR is safe to delete (OutDir.pm).
+work=$("$root/scripts/reset-outdir" link-compare "$work")
 mkdir -p "$work/masm" "$work/jwasm"
-work=$(cd "$work" && pwd)
 
 {
   printf "CSEG\tSEGMENT PUBLIC 'CODESG'\r\n"

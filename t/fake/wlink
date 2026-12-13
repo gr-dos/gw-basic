@@ -1,0 +1,32 @@
+#!/usr/bin/env perl
+#
+# Stand-in for wlink in tests of scripts/link-compare. It reads the
+# response file, and writes the named executable as the concatenation of
+# the listed objects, so the "executable" changes whenever an object does.
+#
+#   FAKE_WLINK_FAIL=1   print an error and exit 1
+
+use 5.042;
+use warnings;
+
+my ($rsp) = map { /^@(.*)$/ ? $1 : () } @ARGV or die "fake wlink: no response file\n";
+if($ENV{FAKE_WLINK_FAIL}) {
+  say 'Error! E2028: FOO is an undefined reference';
+  exit 1;
+}
+
+open my $fh, '<', $rsp or die "$rsp: $!";
+my ($name, @files);
+while(<$fh>) {
+  $name = $1 if /^name (\S+)/;
+  push @files, $1 if /^file (\S+)/;
+}
+my $exe = '';
+for my $f (@files) {
+  open my $in, '<:raw', $f or die "$f: $!";
+  local $/;
+  $exe .= <$in>;
+}
+open my $out, '>:raw', $name or die "$name: $!";
+print $out $exe;
+close $out or die;
