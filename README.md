@@ -29,8 +29,9 @@ make          # prepare build/src, assemble all 34 modules and src/oem,
 make check    # tests pass; upstream/ is unmodified; build/src matches t/golden/;
               # docs/symbols.md is current and agrees with a trial link
 make smoke    # boot GR-DOS in QEMU, start GWBASIC.EXE, run PRINT 2+2
-make oem-test # there too, test the screen, editor and keyboard: SCROLL,
-              # LIST/RUN, scrolling, editing keys, COLOR, Ctrl-C, SYSTEM
+make oem-test # there too, test the screen, editor and keyboard: SCROLL in
+              # text and graphics, LIST/RUN, scrolling, editing keys,
+              # COLOR, SCREEN 1, Ctrl-C, SYSTEM
 make run-tests # run tests/bas/*.BAS unattended from a C: disk; each result
               # comes back on COM1 and must match its .OUT file, and each
               # screen a test saves must match its golden NAME-SNAP.png

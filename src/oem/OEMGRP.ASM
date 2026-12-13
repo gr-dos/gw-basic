@@ -1051,9 +1051,10 @@ OGCLS:	PUSH	AX
 ; OGCSR: CSRDSP in a graphics mode. AL = 1: insert, the lower half of the
 ; cell; 2: overwrite, an underline, the bottom pixel row; anything else,
 ; as 0 and LOCATE's 3 in text, none. It is drawn at CSRY, CSRX (no further
-; right than LINLEN) by exclusive-or with the text foreground, so drawing
-; it again takes it away (OGCOFF). As in text, the BIOS's cursor position
-; follows it, though the BIOS draws no cursor in these modes.
+; right than LINLEN) by exclusive-or with the text foreground as it is
+; now, kept so that drawing it again with the same takes it away
+; (OGCOFF). As in text, the BIOS's cursor position follows it, though the
+; BIOS draws no cursor in these modes.
 OGCSR:	CALL	OGCOFF
 	OR	AL,AL
 	JZ	OGCSR9
@@ -1068,6 +1069,8 @@ OGCSR:	CALL	OGCOFF
 	JBE	OGCSR1
 	MOV	DH,LINLEN
 OGCSR1:	MOV	OGCSRP,DX
+	CALL	OGTXPT
+	MOV	OGCSRM,AH	; the foreground now, kept to take it away
 	CALL	OGCXOR
 	MOV	OGCSRF,1
 	XCHG	DH,DL		; DH = row, DL = column, from 0
@@ -1087,7 +1090,8 @@ OGCOFF:	CMP	OGCSRF,0
 	MOV	OGCSRF,0
 OGCOF9:	RET
 
-; OGCXOR: exclusive-or the cursor of type OGCSRT at OGCSRP.
+; OGCXOR: exclusive-or the cursor of type OGCSRT at OGCSRP, with OGCSRM:
+; the same pattern both ways, whatever SETFBC did between.
 OGCXOR:	PUSH	AX
 	PUSH	BX
 	PUSH	CX
@@ -1107,8 +1111,7 @@ OGCXR1:	CALL	OGNEXT
 	CMP	OGCSRT,1
 	JNE	OGCXR2
 	MOV	CX,4
-OGCXR2:	CALL	OGTXPT
-	MOV	AL,AH		; the foreground pattern
+OGCXR2:	MOV	AL,OGCSRM	; the pattern it was drawn with
 	MOV	BX,VSEG
 	MOV	ES,BX
 OGCXR3:	XOR	ES:[DI],AL
@@ -1155,6 +1158,7 @@ OGARR	DW	0		; and where in the array
 OGCSRF	DB	0		; cursor drawn
 OGCSRT	DB	0		; its type
 OGCSRP	DW	0		; its column, row
+OGCSRM	DB	0		; the pattern it was drawn with
 DSEG	ENDS
 
 	END

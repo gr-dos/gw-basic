@@ -94,8 +94,15 @@ $(DOSTESTS)/SCROLLT.EXE: tests/oem/SCROLLT.ASM $(OEMOBJ)/.stamp $(TOOLS)
 	. ./$(TOOLS) && "$$WATCOM/binl64/wlink" option quiet format dos name $@ \
 	  file $(DOSTESTS)/SCROLLT.OBJ file $(OEMOBJ)/OEMSCN.OBJ option packcode=0 option packdata=0
 
-oem-test: $(EXE) $(DOSTESTS)/SCROLLT.EXE
-	scripts/oem-test $(EXE) $(DOSTESTS)/SCROLLT.EXE build/oem-test
+$(DOSTESTS)/GRPT.EXE: tests/oem/GRPT.ASM $(OEMOBJ)/.stamp $(TOOLS)
+	mkdir -p $(DOSTESTS)
+	. ./$(TOOLS) && env -u JWASM "$$JWASM_EXE" $(JWFLAGS) -Fo$(DOSTESTS)/GRPT.OBJ $<
+	. ./$(TOOLS) && "$$WATCOM/binl64/wlink" option quiet format dos name $@ \
+	  file $(DOSTESTS)/GRPT.OBJ file $(OEMOBJ)/OEMSCN.OBJ file $(OEMOBJ)/OEMGRP.OBJ \
+	  option packcode=0 option packdata=0
+
+oem-test: $(EXE) $(DOSTESTS)/SCROLLT.EXE $(DOSTESTS)/GRPT.EXE
+	scripts/oem-test $(EXE) $(DOSTESTS)/SCROLLT.EXE $(DOSTESTS)/GRPT.EXE build/oem-test
 
 # The harness (M1b): each test writes RESULT.TXT and ends with SYSTEM.
 run-tests: $(EXE)
