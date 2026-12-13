@@ -43,8 +43,11 @@ video memory, and read back;
 
 =item * Ctrl-C to stop a running program;
 
-=item * the errors for the graphics, screen modes and COM ports the layer
-lacks;
+=item * the errors for graphics in text mode, and for the screen modes and
+COM ports the layer lacks;
+
+=item * C<SCREEN 1> and back to C<SCREEN 0>: the editor in 40 columns
+drawn as pixels, read back from the graphics screen, and then in text again;
 
 =item * C<SYSTEM>, which must return to DOS with the cursor shape DOS had.
 
@@ -172,9 +175,18 @@ my @cases = (
   } ],
   [ 'modes-ports' => sub {
     cls();
-    my @cmd = ('SCREEN 1', 'WIDTH 40', 'COLOR 32', 'OPEN "COM1:" AS 1');
+    my @cmd = ('SCREEN 3', 'WIDTH 40', 'COLOR 32', 'OPEN "COM1:" AS 1');
     $vm->type("$_\n") for @cmd;
     top('Ok', map({ ($_, /COM1/ ? 'Device Timeout' : 'Illegal function call', 'Ok') } @cmd));
+  } ],
+  [ 'SCREEN-1' => sub {
+    cls();
+    $vm->type("SCREEN 1\nPRINT 2+2\n");
+    my $s = top('Ok', 'PRINT 2+2', ' 4', 'Ok');
+    (split /\n/, $s)[24] =~ /^1LIST +2RUN\b.*5CONT$/ or die "SCREEN 1: no 40-column key line:\n$s\n";
+    $vm->type("SCREEN 0\nPRINT 3+3\n");
+    $s = top('Ok', 'PRINT 3+3', ' 6', 'Ok');
+    (split /\n/, $s)[24] =~ $keys or die "SCREEN 0: no 80-column key line:\n$s\n";
   } ],
   [ 'SYSTEM' => sub {
     $vm->type("SYSTEM\n");

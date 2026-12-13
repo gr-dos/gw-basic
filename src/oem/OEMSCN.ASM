@@ -1,4 +1,5 @@
-; OEMSCN - screen routines of the GW-BASIC OEM layer: 80x25 text mode
+; OEMSCN - screen routines of the GW-BASIC OEM layer: text, and text in
+; the CGA's graphics modes
 ;
 ; Copyright (c) 2026 Graham Ollis. MIT License: see LICENSE.
 ; Written for this project from the interface in Microsoft's SCNDRV.ASM,
@@ -6,15 +7,17 @@
 ; was copied.
 ;
 ; The screen editor (SCNDRV) keeps the cursor, the window and the line
-; table; these routines only read and write character cells. They write
-; to video memory directly, at B800h (CGA and later) or B000h (MDA), with
-; one current attribute set by COLOR or SETFBC. Positions are 1-based,
-; DH = column and DL = row, and every routine keeps every register except
-; its documented results and the flags. Only 80x25 is supported: WIDTH,
-; SCREEN and COLOR accept what fits that and give "Illegal function call"
-; for the rest.
+; table; these routines only read and write character cells. Positions
+; are 1-based, DH = column and DL = row, and every routine keeps every
+; register except its documented results and the flags.
+;
+; SCREEN 0 is 80x25 text, written to video memory directly, at B800h (CGA
+; and later) or B000h (MDA), with one current attribute set by COLOR or
+; SETFBC. SCREEN 1 (320x200, 40x25 text) and SCREEN 2 (640x200, 80x25)
+; need a CGA or later; there the cells are drawn and read as pixels by
+; OEMGRP's OG routines, in the colours GETFBC and SETFBC keep for them.
+; WIDTH accepts only the mode's own width.
 
-COLS	EQU	80
 ROWS	EQU	25
 
 	.8086			; the assembler refuses later instructions
@@ -23,9 +26,13 @@ CSEG	SEGMENT PUBLIC 'CODESG'
 	ASSUME	CS:CSEG, DS:DSEG
 
 	EXTRN	SCNSWI:NEAR, SCNCLR:NEAR
+	EXTRN	OGINIT:NEAR, OGCHR:NEAR, OGRDCH:NEAR, OGSCRL:NEAR
+	EXTRN	OGCLRL:NEAR, OGCLS:NEAR, OGCOFF:NEAR
 	PUBLIC	SCROUT, SCRINP, SCROLL, CLRSCN, CLREOL, EDTMAP, PRTMAP
 	PUBLIC	FKYADV, FKYFMT, SWIDTH, CSRATR, SCRATR, SCRSTT, SETCLR
-	PUBLIC	SETFBC, GETFBC, LCPY, OSINIT, OSTERM, OSVSEG
+	PUBLIC	SETFBC, GETFBC, LCPY, OSINIT, OSTERM, OSVSEG, OSSCRN, OSCOLS
+
+COLS	EQU	80		; text columns in SCREEN 0
 
 ; OSINIT: called once by GWINI. Saves the cursor shape for OSTERM, sets
 ; 80x25 text mode, which also clears the screen, tells the screen editor
@@ -48,7 +55,10 @@ OSINIT:	PUSH	AX
 	MOV	BX,0B000H
 	MOV	AL,7		;   monochrome 80x25
 OSINI1:	MOV	OSVSEG,BX
+	MOV	OSBIOS,AL
 	INT	10H
+	XOR	AL,AL
+	CALL	OGINIT
 	CALL	OSMKAT
 	MOV	AL,COLS
 	MOV	CL,ROWS
@@ -60,12 +70,17 @@ OSINI1:	MOV	OSVSEG,BX
 	POP	AX
 	RET
 
-; OSTERM: called once by GWTERM, before SYSTEM returns to DOS. CSRDSP may
-; have hidden the cursor or changed its shape: restore the shape OSINIT
-; saved, or this mode's usual underline if that one was hidden too.
+; OSTERM: called once by GWTERM, before SYSTEM returns to DOS. From a
+; graphics mode, back to 80x25 text. CSRDSP may have hidden the cursor or
+; changed its shape: restore the shape OSINIT saved, or this mode's usual
+; underline if that one was hidden too.
 OSTERM:	PUSH	AX
 	PUSH	CX
-	MOV	CX,OSCSHP
+	CMP	OSSCRN,0
+	JE	OSTRM0
+	MOV	AX,0003H
+	INT	10H
+OSTRM0:	MOV	CX,OSCSHP
 	TEST	CH,20H
 	JZ	OSTRM1
 	MOV	CX,0607H	; colour
@@ -78,8 +93,8 @@ OSTRM1:	MOV	AH,1
 	POP	AX
 	RET
 
-; OSADDR: DI = video offset of the cell at (DH,DL); carry set if it is off
-; the screen.
+; OSADDR: carry set if the cell at (DH,DL) is off the screen, OSCOLS by
+; ROWS. Else, in text, DI = its offset in video memory.
 OSADDR:	PUSH	AX
 	MOV	AL,DL
 	DEC	AL
@@ -87,7 +102,7 @@ OSADDR:	PUSH	AX
 	JAE	OSADR9
 	MOV	AH,DH
 	DEC	AH
-	CMP	AH,COLS
+	CMP	AH,OSCOLS
 	JAE	OSADR9
 	PUSH	BX
 	MOV	BL,AH
@@ -112,7 +127,12 @@ SCROUT:	PUSH	AX
 	PUSH	ES
 	CALL	OSADDR
 	JC	SCRO9
-	MOV	ES,OSVSEG
+	CMP	OSSCRN,0
+	JE	SCRO1
+	CALL	OGCOFF
+	CALL	OGCHR
+	JMP	SHORT SCRO9
+SCRO1:	MOV	ES,OSVSEG
 	MOV	AH,OSATTR
 	MOV	ES:[DI],AX
 SCRO9:	POP	ES
@@ -122,20 +142,27 @@ SCRO9:	POP	ES
 	RET
 
 ; SCRINP: AX = character at (DH,DL), AH = 0. Carry clear: not the second
-; half of a two-byte character.
+; half of a two-byte character. In a graphics mode, the character drawn
+; there (OGRDCH); a space if none is.
 SCRINP:	PUSH	DI
 	PUSH	ES
 	MOV	AX,' '
 	CALL	OSADDR
 	JC	SCRI9
-	MOV	ES,OSVSEG
+	CMP	OSSCRN,0
+	JE	SCRI1
+	CALL	OGCOFF
+	CALL	OGRDCH
+	JMP	SHORT SCRI9
+SCRI1:	MOV	ES,OSVSEG
 	MOV	AL,ES:[DI]
 SCRI9:	POP	ES
 	POP	DI
 	CLC
 	RET
 
-; SCRATR: BX = attribute of the cell at column AL, row BL.
+; SCRATR: BX = attribute of the cell at column AL, row BL; 0 in a
+; graphics mode, where cells have none.
 SCRATR:	PUSH	DX
 	PUSH	DI
 	PUSH	ES
@@ -144,6 +171,8 @@ SCRATR:	PUSH	DX
 	XOR	BX,BX
 	CALL	OSADDR
 	JC	SCRA9
+	CMP	OSSCRN,0
+	JNE	SCRA9
 	MOV	ES,OSVSEG
 	MOV	BL,ES:[DI+1]
 SCRA9:	POP	ES
@@ -152,11 +181,11 @@ SCRA9:	POP	ES
 	RET
 
 ; OSRECT: carry clear if CH columns by CL rows from (DH,DL) is a rectangle
-; on the screen: neither is 0, and it ends by column COLS and row ROWS.
+; on the screen: neither is 0, and it ends by column OSCOLS and row ROWS.
 OSRECT:	PUSH	AX
 	PUSH	BX
 	MOV	AL,DH
-	MOV	AH,COLS
+	MOV	AH,OSCOLS
 	MOV	BL,CH
 	CALL	OSSPAN
 	JC	OSREC9
@@ -205,11 +234,18 @@ SCROLL:	PUSH	AX
 	MOV	DX,AX
 	CALL	OSRECT
 	JC	SCRL9
-	CALL	OSADDR
-	MOV	SI,DI
 	MOV	DX,BX
 	CALL	OSRECT
 	JC	SCRL9
+	CMP	OSSCRN,0
+	JE	SCRL1
+	CALL	OGCOFF
+	CALL	OGSCRL
+	JMP	SHORT SCRL9
+SCRL1:	MOV	DX,AX
+	CALL	OSADDR
+	MOV	SI,DI
+	MOV	DX,BX
 	CALL	OSADDR
 	MOV	BL,CH		; BX = cells per row
 	XOR	BH,BH
@@ -273,7 +309,12 @@ CLREOL:	PUSH	AX
 	PUSHF
 	CALL	OSADDR
 	JC	CLRE9
-	MOV	CL,COLS+1
+	CMP	OSSCRN,0
+	JE	CLRE1
+	CALL	OGCOFF
+	CALL	OGCLRL
+	JMP	SHORT CLRE9
+CLRE1:	MOV	CL,COLS+1
 	SUB	CL,DH
 	XOR	CH,CH
 	MOV	ES,OSVSEG
@@ -298,14 +339,18 @@ CLRSCN:	PUSH	AX
 	PUSH	DI
 	PUSH	ES
 	PUSHF
-	MOV	ES,OSVSEG
+	CMP	OSSCRN,0
+	JE	CLRS1
+	CALL	OGCLS
+	JMP	SHORT CLRS2
+CLRS1:	MOV	ES,OSVSEG
 	XOR	DI,DI
 	MOV	CX,COLS*ROWS
 	MOV	AH,OSATTR
 	MOV	AL,' '
 	CLD
 	REP	STOSW
-	POPF
+CLRS2:	POPF
 	CALL	SCNCLR
 	POP	ES
 	POP	DI
@@ -371,8 +416,9 @@ FKYA9:	CMP	SP,SP
 FKYFMT:	MOV	BX,OFFSET OSFKTB
 	RET
 
-; SWIDTH: WIDTH; AL = width, CL = height. Only 80x25 is accepted.
-SWIDTH:	CMP	AL,COLS
+; SWIDTH: WIDTH; AL = width, CL = height. Only the mode's own is accepted:
+; 80x25, or 40x25 in SCREEN 1.
+SWIDTH:	CMP	AL,OSCOLS
 	JNE	OSFAIL
 	CMP	CL,ROWS
 	JNE	OSFAIL
@@ -390,37 +436,130 @@ LCPY:	STC
 	RET
 
 ; SCRSTT: SCREEN mode,burst,apage,vpage, as the list at BX: a count byte,
-; then two bytes a parameter: 0 if it was left out, and its value. Burst
-; may be anything; the others must be 0, or left out.
-SCRSTT:	PUSH	CX
+; then two bytes a parameter: 0 if it was left out, and its value. Mode 0
+; is text; 1 is 320x200 graphics, in colour unless burst is given and not
+; 0, as on the IBM PC; 2 is 640x200. The graphics modes need a CGA or
+; later, not an MDA. The pages must be 0, or left out; a left out mode
+; stays as it is. A mode the screen is in already changes nothing.
+SCRSTT:	PUSH	AX
+	PUSH	CX
+	PUSH	DX
 	PUSH	SI
 	MOV	SI,BX
 	MOV	CL,[SI]
 	INC	SI
-	XOR	CH,CH		; CH = parameter number
 	CMP	CL,4
 	JA	SCRS8
-SCRS1:	OR	CL,CL
-	JZ	SCRS9		; carry clear from OR
-	CMP	CH,1
-	JE	SCRS2
+	MOV	DL,OSSCRN	; DL = mode
+	XOR	DH,DH		; DH = 1: burst given and not 0
+	OR	CL,CL
+	JZ	SCRS5
+	CMP	BYTE PTR [SI],0
+	JE	SCRS1
+	MOV	DL,[SI+1]
+	CMP	DL,2
+	JA	SCRS8
+SCRS1:	DEC	CL
+	JZ	SCRS5
+	ADD	SI,2
 	CMP	BYTE PTR [SI],0
 	JE	SCRS2
 	CMP	BYTE PTR [SI+1],0
+	JE	SCRS2
+	INC	DH
+SCRS2:	DEC	CL
+	JZ	SCRS5
+SCRS3:	ADD	SI,2		; the pages
+	CMP	BYTE PTR [SI],0
+	JE	SCRS4
+	CMP	BYTE PTR [SI+1],0
 	JNE	SCRS8
-SCRS2:	ADD	SI,2
-	INC	CH
-	DEC	CL
-	JMP	SCRS1
+SCRS4:	DEC	CL
+	JNZ	SCRS3
+SCRS5:	MOV	AL,3		; AL = the BIOS's mode for it
+	CMP	OSVSEG,0B000H
+	JNE	SCRS6
+	MOV	AL,7
+	OR	DL,DL
+	JNZ	SCRS8		; no graphics on an MDA
+SCRS6:	OR	DL,DL
+	JZ	SCRS7
+	MOV	AL,6
+	CMP	DL,2
+	JE	SCRS7
+	MOV	AL,4
+	ADD	AL,DH		; 5: no colour
+SCRS7:	CMP	AL,OSBIOS
+	JE	SCRS9		; carry clear
+	CALL	OSMODE
+	CLC
+	JMP	SHORT SCRS9
 SCRS8:	STC
 SCRS9:	POP	SI
+	POP	DX
 	POP	CX
+	POP	AX
 	RET
 
-; SETCLR: COLOR foreground,background,border, as a list like SCRSTT's.
-; Foreground 0-31 (16-31 blink), background 0-7; the border is checked
-; (0-15) and ignored.
-SETCLR:	PUSH	AX
+; OSMODE: set BIOS mode AL, which is SCREEN mode DL, clearing the screen.
+; Tells OEMGRP and the screen editor, whose width is 40 in SCREEN 1 and 80
+; otherwise. The colour select register starts as the IBM PC BIOS sets
+; it, 30h, or 3Fh at 640x200; its copy at 0040:0066, which COLOR keeps,
+; shows the colours of a screen saved with its memory.
+OSMODE:	PUSH	AX
+	PUSH	CX
+	PUSH	DX
+	PUSH	ES
+	MOV	OSBIOS,AL
+	MOV	OSSCRN,DL
+	MOV	AH,0
+	INT	10H
+	MOV	AL,DL
+	CALL	OGINIT
+	MOV	CL,COLS
+	MOV	OSPAL,3FH
+	CMP	DL,1
+	JNE	OSMOD1
+	MOV	CL,40
+	MOV	OSPAL,30H
+OSMOD1:	MOV	OSCOLS,CL
+	SHR	CL,1		; a key is 8 columns
+	SHR	CL,1
+	SHR	CL,1
+	MOV	OSFKTB+1,CL
+	OR	DL,DL
+	JZ	OSMOD2
+	CALL	OSSPAL
+OSMOD2:	MOV	AL,OSCOLS
+	MOV	CL,ROWS
+	CALL	SCNSWI
+	CALL	SCNCLR
+	POP	ES
+	POP	DX
+	POP	CX
+	POP	AX
+	RET
+
+; OSSPAL: 0040:0066 = OSPAL.
+OSSPAL:	PUSH	AX
+	PUSH	ES
+	MOV	AX,40H
+	MOV	ES,AX
+	MOV	AL,OSPAL
+	MOV	ES:[66H],AL
+	POP	ES
+	POP	AX
+	RET
+
+; SETCLR: COLOR, as a list like SCRSTT's. In text: foreground,background,
+; border: foreground 0-31 (16-31 blink), background 0-7; the border is
+; checked (0-15) and ignored. In SCREEN 1: background,palette: background
+; 0-15, and palette 0 (green, red, brown) if even, 1 (cyan, magenta,
+; white) if odd. SCREEN 2 has none.
+SETCLR:	CMP	OSSCRN,0
+	JE	SETC0
+	JMP	OSGCLR
+SETC0:	PUSH	AX
 	PUSH	CX
 	PUSH	SI
 	MOV	SI,BX
@@ -463,13 +602,78 @@ SETC9:	POP	SI
 	POP	AX
 	RET
 
-; GETFBC: AL = foreground, BL = background. SETFBC sets them. The same
-; colours serve text and (absent) graphics.
-GETFBC:	MOV	AL,OSFG
-	MOV	BL,OSBG
+; OSGCLR: SETCLR in a graphics mode. The BIOS sets the colour select
+; register (INT 10h AH=0Bh); OSPAL and its copy at 0040:0066 follow it.
+OSGCLR:	PUSH	AX
+	PUSH	BX
+	PUSH	CX
+	PUSH	SI
+	MOV	SI,BX
+	CMP	OSSCRN,1
+	JNE	OSGCL8
+	MOV	CL,[SI]
+	CMP	CL,2
+	JA	OSGCL8
+	OR	CL,CL
+	JZ	OSGCL7
+	CMP	BYTE PTR [SI+1],0
+	JE	OSGCL1
+	MOV	BL,[SI+2]	; background
+	CMP	BL,15
+	JA	OSGCL8
+	MOV	AL,OSPAL
+	AND	AL,0F0H
+	OR	AL,BL
+	MOV	OSPAL,AL
+	MOV	AH,0BH
+	XOR	BH,BH
+	INT	10H
+OSGCL1:	MOV	CL,[SI]
+	CMP	CL,2
+	JB	OSGCL7
+	CMP	BYTE PTR [SI+3],0
+	JE	OSGCL7
+	MOV	BL,[SI+4]	; palette
+	AND	BL,1
+	MOV	AL,OSPAL
+	AND	AL,0DFH
+	MOV	CL,5
+	SHL	BL,CL
+	OR	AL,BL
+	MOV	OSPAL,AL
+	SHR	BL,CL
+	MOV	AH,0BH
+	MOV	BH,1
+	INT	10H
+OSGCL7:	CALL	OSSPAL
+	CLC
+	JMP	SHORT OSGCL9
+OSGCL8:	STC
+OSGCL9:	POP	SI
+	POP	CX
+	POP	BX
+	POP	AX
 	RET
 
-SETFBC:	MOV	OSFG,AL
+; GETFBC: AL = foreground, BL = background; SETFBC sets them. In text, the
+; text colours, which graphics statements never see. In a graphics mode,
+; the colours text is drawn in, the defaults for PSET and PRESET: the
+; mode's largest colour and 0.
+GETFBC:	CMP	OSSCRN,0
+	JNE	GETFB1
+	MOV	AL,OSFG
+	MOV	BL,OSBG
+	RET
+GETFB1:	MOV	AL,OGFG
+	MOV	BL,OGBG
+	RET
+
+SETFBC:	CMP	OSSCRN,0
+	JE	SETFB1
+	MOV	OGFG,AL
+	MOV	OGBG,BL
+	RET
+SETFB1:	MOV	OSFG,AL
 	MOV	OSBG,BL
 	; fall through
 
@@ -500,6 +704,11 @@ OSFG	DB	7		; foreground colour
 OSBG	DB	0		; background colour
 OSFKTB	DB	6,10,1		; function key line: chars a key, keys, first
 OSCSHP	DW	0607H		; the cursor shape before GW-BASIC started
+OSSCRN	DB	0		; SCREEN mode: 0, 1 or 2
+OSBIOS	DB	3		; the BIOS's video mode
+OSCOLS	DB	COLS		; text columns
+OSPAL	DB	30H		; CGA colour select register, as set
+	EXTRN	OGFG:BYTE, OGBG:BYTE
 DSEG	ENDS
 
 	END

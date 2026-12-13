@@ -21,6 +21,7 @@ CSEG	SEGMENT PUBLIC 'CODESG'
 	ASSUME	CS:CSEG, DS:DSEG
 
 	PUBLIC	KEYINP, POLLEV, INKMAP, INFMAP, MAPSUP, CSRDSP
+	EXTRN	OGCSR:NEAR
 
 ; KEYINP: the next key, without waiting. ZF set: none. Otherwise ZF clear
 ; and the key as above. Keeps SI, DI, BP and the segment registers.
@@ -137,7 +138,10 @@ MAPSUP:	XOR	CH,CH
 ; CSRDSP: show the cursor of type AL at the editor's cursor position:
 ; 0 off, 1 insert (half block), 2 overwrite (underline), 3 the LOCATE
 ; cursor, which is off as on the IBM PC. Keeps all but AX.
-CSRDSP:	PUSH	BX
+CSRDSP:	CMP	OSSCRN,0
+	JE	CSRD0
+	JMP	OGCSR		; a graphics mode: drawn by OEMGRP
+CSRD0:	PUSH	BX
 	PUSH	CX
 	PUSH	DX
 	OR	AL,AL
@@ -177,7 +181,7 @@ CSRD9:	POP	DX
 CSEG	ENDS
 
 DSEG	SEGMENT PUBLIC 'DATASG'
-	EXTRN	CSRX:BYTE, CSRY:BYTE, LINLEN:BYTE, OSVSEG:WORD
+	EXTRN	CSRX:BYTE, CSRY:BYTE, LINLEN:BYTE, OSVSEG:WORD, OSSCRN:BYTE
 DSEG	ENDS
 
 	END
