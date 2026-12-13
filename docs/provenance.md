@@ -45,6 +45,7 @@ Upstream does not assemble with any available assembler as published. `scripts/p
 | `forward-equate` | 5 | Assignments that use symbols defined further down (`PWR2PX` in `ADVGRP.ASM`; `CNSLEN`, `FILDEV`, `FILNM`, `FILEXT` in `GWDATA.ASM`) move below those definitions |
 | `r-to-r2` | 5 | Reserved-word dispatch `R X` becomes `R2 X,X_` where `X` is renamed, so the token value `$X` keeps its name |
 | `movs-cs` | 3 | `MOVS ?CSLAB,WORD PTR ?CSLAB` becomes the explicit `MOVS WORD PTR ES:[DI],WORD PTR CS:[SI]` (same encoding, `2E A5`) |
+| `quote-arg` | 2 | `Q INSTR` and `T INSTR` in `IBMRES.ASM` become `Q <INSTR>` and `T <INSTR>`. MASM 5.10 reads `X INSTR` as its directive defining the text macro `X`; the brackets only quote the macro argument |
 | `marker-equate` | 1 | An empty marker macro defined with a nested `&endm` in `BINTRP.H` becomes an equate; it is only tested with `IFNDEF` |
 | `join-math` | 1 | `MATH.ASM` = `MATH1.ASM` + `MATH2.ASM` |
 

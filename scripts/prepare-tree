@@ -41,6 +41,15 @@ reserved-word macros C<Q>, C<QF>, C<T> and C<un_def> spell the keyword's
 text from their argument, so their lines are never renamed. The keyword's
 token symbol (C<$NAME>) does not change.
 
+=item C<quote-arg>
+
+MASM 5.10 reads C<Q INSTR> as C<name INSTR ...>, its directive that defines
+the text macro C<Q>, not as a call of the macro C<Q>. A reserved-word macro
+whose whole argument is such a directive gets the argument in angle
+brackets, C<Q E<lt>INSTRE<gt>>. The brackets only quote the argument and are
+removed before the macro sees it, so the keyword's text and token symbol do
+not change.
+
 =item C<r-to-r2>
 
 C<R X>, where C<X> is renamed, becomes C<R2 X,X_>. C<R> declares and
@@ -109,8 +118,13 @@ my @insn = qw( PUSHF IDIV INT NEG LOOP FDIV FCOMP FADD FSUB FFREE );
 my @dirv = qw( NAME OPTION FOR WHILE GOTO INSTR );
 my @swit = qw( SHORT LENGTH LABEL );
 
+# MASM 5.10 directives written NAME DIRECTIVE, which take the place of a
+# macro call whose argument they are (quote-arg).
+my @named_dir = qw( INSTR );
+
 my %insn = map { $_ => 1 } @insn;
 my %sym  = map { $_ => 1 } @insn, @dirv;
+my %named_dir = map { $_ => 1 } @named_dir;
 my %swit = map { $_ => 1 } @swit;
 my %forward_files = map { $_ => 1 } qw( ADVGRP.ASM GWDATA.ASM );
 
@@ -169,8 +183,15 @@ sub rewrite_line ($file, $n, $line) {
   my ($ws, $first, $tail) = $rest =~ /^(\s*)($id)?(.*)$/s;
   $first //= '';
   my $ufirst = uc $first;
+  my $logged;    # set when a rule below logs its own change to the line
 
-  if($ufirst =~ /^(?:Q|QF|T|UN_DEF|TITLE|SUBTTL|PAGE|%OUT)$/ || $rest =~ /^\s*%OUT\b/i) {
+  if($ufirst =~ /^(?:Q|QF|T|UN_DEF)$/ && $tail =~ /^(\s+)($id)(\s*)$/ && $named_dir{uc $2}) {
+    my ($sp, $arg, $end) = ($1, $2, $3);
+    $tail = "$sp<$arg>$end";
+    log_change($file, $n, 'quote-arg', "$first $arg", "$first <$arg>");
+    $logged = 1;
+  }
+  elsif($ufirst =~ /^(?:Q|QF|T|UN_DEF|TITLE|SUBTTL|PAGE|%OUT)$/ || $rest =~ /^\s*%OUT\b/i) {
     # Reserved-word table text, listing titles and messages: leave alone.
   }
   elsif($ufirst eq 'R' && $tail =~ /^(\s+)($id)(\s*)$/ && $sym{uc $2}) {
@@ -178,6 +199,7 @@ sub rewrite_line ($file, $n, $line) {
     $first = 'R2';
     $tail  = "$sp$arg,${arg}_$end";
     log_change($file, $n, 'r-to-r2', "R $arg", "R2 $arg,${arg}_");
+    $logged = 1;
   }
   elsif($ufirst eq 'R2' && $tail =~ /^(\s+$id\s*,)(.*)$/s) {
     $tail = $1 . rename_in($2, \%sym);
@@ -198,8 +220,7 @@ sub rewrite_line ($file, $n, $line) {
   }
 
   $code = "$label$ws$first$tail";
-  log_change($file, $n, 'rename', trim($orig), trim($code))
-    unless $orig eq $code || $code =~ /\bR2\b/ && $orig =~ /^\s*R\s/;
+  log_change($file, $n, 'rename', trim($orig), trim($code)) unless $logged;
 
   # DB OFFSET X  ->  DB LOW (OFFSET X);  MOV DL,OFFSET X  ->  MOV DL,LOW (OFFSET X)
   my $before = $code;

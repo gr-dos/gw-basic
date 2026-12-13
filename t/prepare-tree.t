@@ -42,6 +42,16 @@ subtest 'rename-symbol: reserved-word macros are left alone' => sub {
   is rw("\t%OUT\tNAME"),    "\t%OUT\tNAME";
 };
 
+subtest 'quote-arg' => sub {
+  is rw("\tQ\tINSTR"),        "\tQ\t<INSTR>",     'Q';
+  is rw("\tT\tINSTR"),        "\tT\t<INSTR>",     'T';
+  is rw("\tqf\tinstr  "),     "\tqf\t<instr>  ",  'lower case, trailing space';
+  is rw("\tQ\tINSTR ; X"),    "\tQ\t<INSTR> ; X", 'comment';
+  is rw("\tQ\tINPUT"),        "\tQ\tINPUT",       'other keywords untouched';
+  is rw("\tQ\tINSTR,X"),      "\tQ\tINSTR,X",     'only a lone argument';
+  is rw("\tCALL\tINSTR"),     "\tCALL\tINSTR_",   'elsewhere INSTR is renamed';
+};
+
 subtest 'r-to-r2' => sub {
   is rw("\tR\tFOR"),        "\tR2\tFOR,FOR_",   'R of a renamed keyword';
   is rw("\tR\tPRINT"),      "\tR\tPRINT",       'R of any other keyword';
@@ -93,12 +103,14 @@ subtest 'every change is logged' => sub {
   rw("\tCALL\tFDIV");
   rw("\tDB\tOFFSET C");
   rw("\tR\tFOR");
+  rw("\tQ\tINSTR");
   rw("\tMOV\tAX,BX");
   is_deeply \@log, [
     "T.ASM(1) rename: CALL\tFDIV => CALL\tFDIV_",
     "T.ASM(1) byte-offset: DB\tOFFSET C => DB\tLOW (OFFSET C)",
     "T.ASM(1) r-to-r2: R FOR => R2 FOR,FOR_",
-  ];
+    "T.ASM(1) quote-arg: Q INSTR => Q <INSTR>",
+  ], 'one entry per change, under its own rule';
 };
 
 subtest 'COMMENT blocks are copied unchanged' => sub {
