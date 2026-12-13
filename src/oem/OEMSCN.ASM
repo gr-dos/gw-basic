@@ -151,8 +151,48 @@ SCRA9:	POP	ES
 	POP	DX
 	RET
 
+; OSRECT: carry clear if CH columns by CL rows from (DH,DL) is a rectangle
+; on the screen: neither is 0, and it ends by column COLS and row ROWS.
+OSRECT:	PUSH	AX
+	PUSH	BX
+	MOV	AL,DH
+	MOV	AH,COLS
+	MOV	BL,CH
+	CALL	OSSPAN
+	JC	OSREC9
+	MOV	AL,DL
+	MOV	AH,ROWS
+	MOV	BL,CL
+	CALL	OSSPAN
+OSREC9:	POP	BX
+	POP	AX
+	RET
+
+; OSSPAN: carry clear if BL cells from 1-based AL fit in 1..AH, BL > 0.
+; Counts in 16 bits, so a large BL cannot wrap round.
+OSSPAN:	PUSH	AX
+	PUSH	BX
+	XOR	BH,BH
+	OR	BL,BL
+	JZ	OSSPN8
+	OR	AL,AL
+	JZ	OSSPN8
+	DEC	AL
+	ADD	BL,AL		; BX = the last cell, 1-based
+	ADC	BH,0
+	MOV	AL,AH
+	XOR	AH,AH
+	CMP	AX,BX		; carry set if it is past the limit
+	JMP	SHORT OSSPN9
+OSSPN8:	STC
+OSSPN9:	POP	BX
+	POP	AX
+	RET
+
 ; SCROLL: copy CL rows of CH cells from (AH,AL) to (BH,BL). The areas may
-; overlap, so it copies away from the destination's side.
+; overlap, so it copies away from the destination's side. Does nothing
+; unless both rectangles are on the screen (OSRECT): a part copy would
+; run from one row into the next, or off the page.
 SCROLL:	PUSH	AX
 	PUSH	BX
 	PUSH	CX
@@ -163,16 +203,17 @@ SCROLL:	PUSH	AX
 	PUSH	ES
 	PUSHF
 	MOV	DX,AX
-	CALL	OSADDR
+	CALL	OSRECT
 	JC	SCRL9
+	CALL	OSADDR
 	MOV	SI,DI
 	MOV	DX,BX
-	CALL	OSADDR
+	CALL	OSRECT
 	JC	SCRL9
+	CALL	OSADDR
 	MOV	BL,CH		; BX = cells per row
 	XOR	BH,BH
-	XOR	CH,CH		; CX = rows
-	JCXZ	SCRL9
+	XOR	CH,CH		; CX = rows, not 0
 	MOV	AX,OSVSEG
 	MOV	DS,AX		; DS is now video memory, not DSEG
 	MOV	ES,AX
