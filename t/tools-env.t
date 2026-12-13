@@ -23,6 +23,10 @@ my $jwasm = "$co/tools/jwasm";
 my $wlink = "$co/tools/watcom/binl64/wlink";
 script("$co/scripts/fetch-jwasm",  "echo $jwasm\n");
 script("$co/scripts/fetch-watcom", "echo $co/tools/watcom\n");
+my $grdos = "$co/tools/gr-dos";
+script("$co/scripts/fetch-grdos", "echo $grdos\n");
+mkdir $_ for $grdos, "$grdos/scripts";
+script("$grdos/scripts/$_", '') for qw( mslink-layout msexe );
 # Like the real one, the stub would take options from JWASM: it fails if set.
 my $jwasm_stub = "[ -z \"\${JWASM+set}\" ] || exit 1\necho 'JWasm v2.20'\n";
 script($jwasm, $jwasm_stub);
@@ -41,7 +45,8 @@ sub env_file () {
 run();
 my $first = env_file();
 like $first, qr/^JWASM_EXE=\Q$jwasm\E$/m,       'JWASM_EXE';
-like $first, qr/^export JWASM_EXE WATCOM$/m,     'exported';
+like $first, qr/^GRDOS=\Q$grdos\E$/m,            'GRDOS';
+like $first, qr/^export JWASM_EXE WATCOM GRDOS$/m, 'exported';
 unlike $first, qr/^JWASM=/m, 'not JWASM, which JWasm reads options from';
 like $first, qr/^WATCOM=\Q$co\E\/tools\/watcom$/m, 'WATCOM';
 like $first, qr/^JWASM_SHA256=[0-9a-f]{64}$/m,   'JWASM_SHA256';
@@ -73,8 +78,14 @@ script($wlink, "echo 'Open Watcom Linker Version 2.0'\n# another snapshot\n");
 run();
 isnt env_file(), $second, 'replaced wlink at the same path: contents change';
 
-# A tool that does not run is an error, and the old file stays.
+# A GR-DOS checkout without msexe is an error, and the old file stays.
 my $before = env_file();
+unlink "$grdos/scripts/msexe" or die;
+isnt system("$co/scripts/tools-env $env 2>/dev/null"), 0, 'no msexe fails';
+is env_file(), $before, 'and leaves tools.env as it was';
+script("$grdos/scripts/msexe", '');
+
+# A tool that does not run is an error, and the old file stays.
 script($jwasm, "exit 1\n");
 isnt system("$co/scripts/tools-env $env 2>/dev/null"), 0, 'broken jwasm fails';
 is env_file(), $before, 'and leaves tools.env as it was';

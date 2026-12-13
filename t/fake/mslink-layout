@@ -1,0 +1,18 @@
+#!/usr/bin/env perl
+#
+# Stand-in for GR-DOS's scripts/mslink-layout in tests of
+# scripts/link-gwbasic. With --segments, prints one line per object named,
+# in order, so a test can see which objects it was given.
+#
+#   FAKE_MSLINK_LAYOUT_FAIL=1   print an error and exit 1
+
+use 5.042;
+use warnings;
+
+my $opt = shift // '';
+die "fake mslink-layout: want --segments, not $opt\n" unless $opt eq '--segments';
+if($ENV{FAKE_MSLINK_LAYOUT_FAIL}) {
+  say STDERR 'mslink-layout: X.OBJ: not an object';
+  exit 1;
+}
+say "segment $_" for @ARGV;

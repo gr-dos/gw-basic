@@ -1,0 +1,29 @@
+#!/usr/bin/env perl
+#
+# Stand-in for GR-DOS's scripts/msexe in tests of scripts/link-gwbasic.
+# Writes OUT.EXE as "LINK(" IN.EXE ")", and beside it OUT.EXE.layout, a
+# copy of the layout file, so a test can see both.
+#
+#   FAKE_MSEXE_FAIL=1   print an error and exit 1
+
+use 5.042;
+use warnings;
+
+@ARGV == 4 && $ARGV[0] eq '--layout' or die "usage: fake msexe --layout SEGMENTS IN.EXE OUT.EXE\n";
+my(undef, $layout, $in, $out) = @ARGV;
+if($ENV{FAKE_MSEXE_FAIL}) {
+  say STDERR "$layout: no stack segment";
+  exit 1;
+}
+sub slurp ($path) {
+  open my $fh, '<:raw', $path or die "$path: $!";
+  local $/;
+  return scalar <$fh>;
+}
+sub spew ($path, $data) {
+  open my $fh, '>:raw', $path or die "$path: $!";
+  print $fh $data;
+  close $fh or die "$path: $!";
+}
+spew($out, 'LINK(' . slurp($in) . ')');
+spew("$out.layout", slurp($layout));

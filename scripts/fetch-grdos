@@ -5,6 +5,8 @@
 #   - its fetch-jwasm and fetch-watcom scripts and its JWasm patches, so
 #     GW-BASIC builds with exactly the assembler and linker GR-DOS uses
 #     (docs/DESIGN.md);
+#   - its mslink-layout and msexe scripts, with which scripts/link-gwbasic
+#     writes wlink's executable as Microsoft's LINK 3.65 writes it;
 #   - MASM 5.10 and LINK 3.65 from its vendored MS-DOS 4.00 tree, with that
 #     tree's MIT license, for the reference build (scripts/reference-build).
 #
@@ -15,9 +17,10 @@
 
 set -eu
 
-commit=424fcfef6630ac4e52b71c3b4575522b345e5a6f
+commit=6f41e9f2c38b1e721e4c28c56d6557d50b28a23c
 repo=https://github.com/gr-dos/gr-dos.git
 paths='/scripts/fetch-jwasm /scripts/fetch-watcom /patches/jwasm/
+/scripts/mslink-layout /scripts/msexe
 /v4.0/LICENSE /v4.0/src/TOOLS/MASM.EXE /v4.0/src/TOOLS/LINK.EXE'
 
 root=$(cd "$(dirname "$0")/.." && pwd)

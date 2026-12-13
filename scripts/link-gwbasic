@@ -9,8 +9,14 @@
 # would be wrong. The only warning expected is that there is no stack
 # segment: start-up sets its own stack.
 #
+# wlink's executable is then rewritten as Microsoft's LINK 3.65 writes it,
+# by GR-DOS's msexe with the segment layout of its mslink-layout: the same
+# load image, LINK's 512-byte header and checksum, and the image to the end
+# of the last segment with data. So EXE is the one LINK makes from the same
+# objects, byte for byte (docs/reference-build.sha256). The map is wlink's.
+#
 # Writes EXE and, beside it, its map (.MAP), each only when the link
-# succeeds. Needs WATCOM (source build/tools.env).
+# succeeds. Needs WATCOM and GRDOS (source build/tools.env).
 #
 # usage: scripts/link-gwbasic EXE MS_OBJDIR OEM_OBJDIR
 
@@ -18,6 +24,7 @@ set -eu
 
 [ $# -eq 3 ] || { echo "usage: $0 EXE MS_OBJDIR OEM_OBJDIR" >&2; exit 2; }
 : "${WATCOM:?source build/tools.env}"
+: "${GRDOS:?source build/tools.env}"
 . "$(dirname "$0")/lib/link-order.sh"
 exe=$1
 ms=$(cd "$2" && pwd)
@@ -29,14 +36,15 @@ order=$(link_order "$(modules "$ms")" "$(modules "$oem")") || exit 1
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+objs=$(echo "$order" | while read -r set m; do
+  eval "dir=\$$set"
+  echo "$dir/$m.OBJ"
+done)
 {
   echo 'format dos'
   echo 'name GWBASIC.EXE'
   echo 'option quiet, map=GWBASIC.MAP, packcode=0, packdata=0'
-  echo "$order" | while read -r set m; do
-    eval "dir=\$$set"
-    echo "file $dir/$m.OBJ"
-  done
+  echo "$objs" | sed 's/^/file /'
 } > "$tmp/gwbasic.lnk"
 
 (cd "$tmp" && "$WATCOM/binl64/wlink" @gwbasic.lnk) > "$tmp/link.out" 2>&1 \
@@ -47,7 +55,13 @@ if grep -v -x 'Warning! W1014: stack segment not found' "$tmp/link.out" | grep -
   exit 1
 fi
 
+# The object paths are this script's, without spaces: one argument each.
+# shellcheck disable=SC2086
+"$GRDOS/scripts/mslink-layout" --segments $objs > "$tmp/segments" \
+  || { echo "$0: mslink-layout failed" >&2; exit 1; }
+"$GRDOS/scripts/msexe" --layout "$tmp/segments" "$tmp/GWBASIC.EXE" "$tmp/LINK.EXE" \
+  || { echo "$0: msexe failed" >&2; exit 1; }
 mkdir -p "$(dirname "$exe")"
 cp "$tmp/GWBASIC.MAP" "$map.tmp" && mv "$map.tmp" "$map"
-cp "$tmp/GWBASIC.EXE" "$exe.tmp" && mv "$exe.tmp" "$exe"
+cp "$tmp/LINK.EXE" "$exe.tmp" && mv "$exe.tmp" "$exe"
 echo "$exe: $(wc -c < "$exe") bytes"
