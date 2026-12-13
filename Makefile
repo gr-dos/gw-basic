@@ -100,7 +100,7 @@ reference: $(SRC)/PREPARE.LOG
 # Until the OEM layer exists, the 63 missing routines are stand-ins
 # (scripts/link-compare); then this compares the real GWBASIC.EXE.
 check-reference: reference $(OBJ)/.stamp $(TOOLS)
-	. ./$(TOOLS) && scripts/link-compare docs/symbols.md $(MASM)/OBJ $(OBJ) build/link-compare
+	. ./$(TOOLS) && scripts/link-compare docs/symbols.md $(SRC) $(MASM)/OBJ $(OBJ) build/link-compare
 
 clean:
 	rm -rf $(SRC) $(OBJ) $(MASM) $(TOOLS) build/symbols.md build/*-undefined.txt \

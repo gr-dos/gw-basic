@@ -14,6 +14,9 @@ fake('wlink', "$co/watcom/binl64/wlink");
 my %env = (JWASM_EXE => "$co/bin/jwasm", WATCOM => "$co/watcom");
 
 write_file("$co/symbols.md", "| `FOO` | routine | A |\n| `BAR` | routine | B |\n");
+# The prepared source: modules A and B.
+my $src = "$co/build/src";
+write_file("$src/$_", '') for qw( A.ASM B.ASM X.H );
 
 # Two object directories with the given contents.
 sub objs (%objs) {
@@ -30,7 +33,7 @@ sub objs (%objs) {
 }
 
 sub compare ($masm, $jwasm, %more) {
-  run({ %env, %more }, "$co/scripts/link-compare", "$co/symbols.md", $masm, $jwasm, "$co/build/work");
+  run({ %env, %more }, "$co/scripts/link-compare", "$co/symbols.md", $src, $masm, $jwasm, "$co/build/work");
 }
 
 subtest 'identical objects' => sub {
@@ -47,36 +50,42 @@ subtest 'different objects' => sub {
   like $out, qr/executables differ/, 'says so';
 };
 
-subtest 'different modules' => sub {
-  my ($status, $out) = compare(objs(A => 'a', B => { masm => 'b' }));
-  isnt $status, 0, 'fail';
-  like $out, qr/hold different modules/, 'says so';
-};
+subtest 'inventories must match the source' => sub {
+  my %bad = (
+    'the same module missing from both' => [ { A => 'a' },                           qr/obj\d+\/masm does not hold.*\n  missing: B\.OBJ/ ],
+    'a module missing from one'        => [ { A => 'a', B => { masm => 'b' } },     qr/jwasm does not hold.*\n  missing: B\.OBJ/ ],
+    'an extra module'                  => [ { A => 'a', B => 'b', C => 'c' },       qr/masm does not hold.*\n  extra: C\.OBJ/ ],
+  );
+  for my $name (sort keys %bad) {
+    my ($objs, $re) = $bad{$name}->@*;
+    my ($status, $out) = compare(objs(%$objs));
+    isnt $status, 0, "$name: fails";
+    like $out, $re, "$name: says which";
+  }
 
-subtest 'no objects' => sub {
   my ($masm, $jwasm) = objs();
   make_path($masm, $jwasm);
   my ($status, $out) = compare($masm, $jwasm);
-  isnt $status, 0, 'fail';
-  like $out, qr/no objects/, 'says so';
+  isnt $status, 0, 'no objects: fails';
+  like $out, qr/missing: A\.OBJ\n  missing: B\.OBJ/, 'no objects: says which';
 
   ($status, $out) = compare("$co/missing", $jwasm);
   isnt $status, 0, 'a missing directory fails';
 };
 
 subtest 'linker failure' => sub {
-  my ($status, $out) = compare(objs(A => 'a'), FAKE_WLINK_FAIL => 1);
+  my ($status, $out) = compare(objs(A => 'a', B => 'b'), FAKE_WLINK_FAIL => 1);
   isnt $status, 0, 'fail';
   like $out, qr/E2028.*\n.*masm link failed/s, "shows the linker's output";
 };
 
 subtest 'unsafe work directories are refused' => sub {
-  my ($masm, $jwasm) = objs(A => 'a');
+  my ($masm, $jwasm) = objs(A => 'a', B => 'b');
   write_file("$co/upstream/GWMAIN.ASM", 'source');
   write_file("$co/build/mine/keep", 'mine');
   for([ $co, 'the checkout' ], [ "$co/upstream", 'upstream/' ], [ "$co/build/mine", 'an unmarked directory' ]) {
     my ($dir, $name) = @$_;
-    my ($status, $out) = run({ %env }, "$co/scripts/link-compare", "$co/symbols.md", $masm, $jwasm, $dir);
+    my ($status, $out) = run({ %env }, "$co/scripts/link-compare", "$co/symbols.md", $src, $masm, $jwasm, $dir);
     isnt $status, 0, "refuses $name";
     like $out, qr/^link-compare: /m, 'says so';
   }
