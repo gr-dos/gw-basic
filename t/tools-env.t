@@ -23,7 +23,9 @@ my $jwasm = "$co/tools/jwasm";
 my $wlink = "$co/tools/watcom/binl64/wlink";
 script("$co/scripts/fetch-jwasm",  "echo $jwasm\n");
 script("$co/scripts/fetch-watcom", "echo $co/tools/watcom\n");
-script($jwasm, "echo 'JWasm v2.20'\n");
+# Like the real one, the stub would take options from JWASM: it fails if set.
+my $jwasm_stub = "[ -z \"\${JWASM+set}\" ] || exit 1\necho 'JWasm v2.20'\n";
+script($jwasm, $jwasm_stub);
 script($wlink, "echo 'Open Watcom Linker Version 2.0'\n");
 
 my $env = "$co/build/tools.env";
@@ -38,7 +40,9 @@ sub env_file () {
 
 run();
 my $first = env_file();
-like $first, qr/^JWASM=\Q$jwasm\E$/m,           'JWASM';
+like $first, qr/^JWASM_EXE=\Q$jwasm\E$/m,       'JWASM_EXE';
+like $first, qr/^export JWASM_EXE WATCOM$/m,     'exported';
+unlike $first, qr/^JWASM=/m, 'not JWASM, which JWasm reads options from';
 like $first, qr/^WATCOM=\Q$co\E\/tools\/watcom$/m, 'WATCOM';
 like $first, qr/^JWASM_SHA256=[0-9a-f]{64}$/m,   'JWASM_SHA256';
 like $first, qr/^WLINK_SHA256=[0-9a-f]{64}$/m,   'WLINK_SHA256';
@@ -49,13 +53,20 @@ run();
 is env_file(), $first, 'unchanged tools: same contents';
 is +(stat $env)[1], $inode, 'unchanged tools: file not replaced';
 
+# A JWASM variable of the caller's does not reach jwasm.
+{
+  local $ENV{JWASM} = '-Zf';
+  run();
+  is env_file(), $first, 'JWASM set: jwasm still runs, same contents';
+}
+
 # A different assembler at the same path changes the file.
-script($jwasm, "echo 'JWasm v2.20'\n# rebuilt with another patch set\n");
+script($jwasm, "$jwasm_stub# rebuilt with another patch set\n");
 run();
 my $second = env_file();
 isnt $second, $first, 'replaced jwasm at the same path: contents change';
 isnt +(stat $env)[1], $inode, 'replaced jwasm: file replaced';
-is +($second =~ /^JWASM=(.*)$/m)[0], $jwasm, 'path is the same';
+is +($second =~ /^JWASM_EXE=(.*)$/m)[0], $jwasm, 'path is the same';
 
 # Likewise for the linker.
 script($wlink, "echo 'Open Watcom Linker Version 2.0'\n# another snapshot\n");

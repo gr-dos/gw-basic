@@ -1,0 +1,26 @@
+#!/usr/bin/env perl
+
+use 5.042;
+use warnings;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use OutDir qw( reset_outdir );
+
+# ABSTRACT: Check, delete and recreate a tool's output directory
+
+=head1 SYNOPSIS
+
+ dir=$(scripts/reset-outdir TOOL DIR)
+
+=head1 DESCRIPTION
+
+For shell scripts: applies L<OutDir>'s checks to DIR for TOOL, then deletes
+it and makes it again, empty but for the marker C<.TOOL>. Prints the
+directory's absolute path. Fails, deleting nothing, if DIR is not safe to
+delete.
+
+=cut
+
+die "usage: $0 TOOL DIR\n" unless @ARGV == 2;
+my ($tool, $dir) = @ARGV;
+eval { say reset_outdir($dir, $tool); 1 } or die "$tool: $@";

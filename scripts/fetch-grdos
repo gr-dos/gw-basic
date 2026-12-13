@@ -1,9 +1,15 @@
 #!/bin/sh
 #
-# Fetch the parts of GR-DOS that pin our toolchain: its fetch-jwasm and
-# fetch-watcom scripts and its JWasm patches, at a pinned commit. GW-BASIC
-# builds with exactly the assembler and linker GR-DOS uses (docs/DESIGN.md).
-# Prints the checkout directory on stdout. Reuses an existing checkout.
+# Fetch the parts of GR-DOS that pin our toolchain, at a pinned commit:
+#
+#   - its fetch-jwasm and fetch-watcom scripts and its JWasm patches, so
+#     GW-BASIC builds with exactly the assembler and linker GR-DOS uses
+#     (docs/DESIGN.md);
+#   - MASM 5.10 and LINK 3.65 from its vendored MS-DOS 4.00 tree, with that
+#     tree's MIT license, for the reference build (scripts/reference-build).
+#
+# Prints the checkout directory on stdout. Reuses an existing checkout of
+# the same files.
 #
 # usage: scripts/fetch-grdos [DESTDIR]     (default: build/tools)
 
@@ -11,21 +17,24 @@ set -eu
 
 commit=424fcfef6630ac4e52b71c3b4575522b345e5a6f
 repo=https://github.com/gr-dos/gr-dos.git
+paths='/scripts/fetch-jwasm /scripts/fetch-watcom /patches/jwasm/
+/v4.0/LICENSE /v4.0/src/TOOLS/MASM.EXE /v4.0/src/TOOLS/LINK.EXE'
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 dest=${1:-"$root/build/tools"}
 dir="$dest/gr-dos-$(echo "$commit" | cut -c1-12)"
 
-if [ ! -f "$dir/.fetched" ]; then
+# .fetched holds the path list, so a changed list fetches again.
+if [ "$(cat "$dir/.fetched" 2>/dev/null)" != "$paths" ]; then
   rm -rf "$dir"
   mkdir -p "$dir"
   git -C "$dir" init -q
-  git -C "$dir" sparse-checkout set --no-cone \
-    /scripts/fetch-jwasm /scripts/fetch-watcom /patches/jwasm/
+  # shellcheck disable=SC2086  # one argument per path
+  git -C "$dir" sparse-checkout set --no-cone $paths
   git -C "$dir" fetch -q --depth 1 --filter=blob:none "$repo" "$commit"
   git -C "$dir" checkout -q FETCH_HEAD
   [ "$(git -C "$dir" rev-parse HEAD)" = "$commit" ]
-  touch "$dir/.fetched"
+  printf '%s\n' "$paths" > "$dir/.fetched"
 fi
 
 echo "$dir"

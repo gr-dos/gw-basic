@@ -3,9 +3,9 @@
 use 5.042;
 use warnings;
 use Cwd qw( abs_path );
-use File::Basename qw( basename dirname );
-use File::Path qw( make_path remove_tree );
-use File::Spec;
+use File::Basename qw( dirname );
+use lib dirname(__FILE__) . '/lib';
+use OutDir qw( reset_outdir );
 
 # ABSTRACT: Prepare an assemblable copy of the upstream GW-BASIC source
 
@@ -40,6 +40,15 @@ trailing C<_>. An instruction word in mnemonic position stays as it is. The
 reserved-word macros C<Q>, C<QF>, C<T> and C<un_def> spell the keyword's
 text from their argument, so their lines are never renamed. The keyword's
 token symbol (C<$NAME>) does not change.
+
+=item C<quote-arg>
+
+MASM 5.10 reads C<Q INSTR> as C<name INSTR ...>, its directive that defines
+the text macro C<Q>, not as a call of the macro C<Q>. A reserved-word macro
+whose whole argument is such a directive gets the argument in angle
+brackets, C<Q E<lt>INSTRE<gt>>. The brackets only quote the argument and are
+removed before the macro sees it, so the keyword's text and token symbol do
+not change.
 
 =item C<r-to-r2>
 
@@ -90,12 +99,12 @@ instruction (C<2E A5>).
 
 =head1 DESTINATION
 
-DESTDIR is deleted and rewritten on every run, so it is checked first. It
-must not be the checkout itself or one of its ancestors, and inside the
-checkout it must be under C<build/>. If it exists it must be a directory
-that is empty or carries the marker file C<.prepare-tree>, which this script
-writes into every tree it makes. Anything else is refused and nothing is
-deleted.
+DESTDIR is deleted and rewritten on every run, so it is checked first, by
+C<scripts/lib/OutDir.pm>. It must not be the checkout itself or one of its
+ancestors, and inside the checkout it must be under C<build/>. If it exists
+it must be a directory that is empty or carries the marker file
+C<.prepare-tree>, which this script writes into every tree it makes.
+Anything else is refused and nothing is deleted.
 
 C<PREPARE.LOG> is written last, through a temporary file and a rename, so
 its presence means every other file was written in full.
@@ -103,14 +112,18 @@ its presence means every other file was written in full.
 =cut
 
 my $root = abs_path(dirname(__FILE__) . '/..');
-my $MARKER = '.prepare-tree';
 
 my @insn = qw( PUSHF IDIV INT NEG LOOP FDIV FCOMP FADD FSUB FFREE );
 my @dirv = qw( NAME OPTION FOR WHILE GOTO INSTR );
 my @swit = qw( SHORT LENGTH LABEL );
 
+# MASM 5.10 directives written NAME DIRECTIVE, which take the place of a
+# macro call whose argument they are (quote-arg).
+my @named_dir = qw( INSTR );
+
 my %insn = map { $_ => 1 } @insn;
 my %sym  = map { $_ => 1 } @insn, @dirv;
+my %named_dir = map { $_ => 1 } @named_dir;
 my %swit = map { $_ => 1 } @swit;
 my %forward_files = map { $_ => 1 } qw( ADVGRP.ASM GWDATA.ASM );
 
@@ -169,8 +182,15 @@ sub rewrite_line ($file, $n, $line) {
   my ($ws, $first, $tail) = $rest =~ /^(\s*)($id)?(.*)$/s;
   $first //= '';
   my $ufirst = uc $first;
+  my $logged;    # set when a rule below logs its own change to the line
 
-  if($ufirst =~ /^(?:Q|QF|T|UN_DEF|TITLE|SUBTTL|PAGE|%OUT)$/ || $rest =~ /^\s*%OUT\b/i) {
+  if($ufirst =~ /^(?:Q|QF|T|UN_DEF)$/ && $tail =~ /^(\s+)($id)(\s*)$/ && $named_dir{uc $2}) {
+    my ($sp, $arg, $end) = ($1, $2, $3);
+    $tail = "$sp<$arg>$end";
+    log_change($file, $n, 'quote-arg', "$first $arg", "$first <$arg>");
+    $logged = 1;
+  }
+  elsif($ufirst =~ /^(?:Q|QF|T|UN_DEF|TITLE|SUBTTL|PAGE|%OUT)$/ || $rest =~ /^\s*%OUT\b/i) {
     # Reserved-word table text, listing titles and messages: leave alone.
   }
   elsif($ufirst eq 'R' && $tail =~ /^(\s+)($id)(\s*)$/ && $sym{uc $2}) {
@@ -178,6 +198,7 @@ sub rewrite_line ($file, $n, $line) {
     $first = 'R2';
     $tail  = "$sp$arg,${arg}_$end";
     log_change($file, $n, 'r-to-r2', "R $arg", "R2 $arg,${arg}_");
+    $logged = 1;
   }
   elsif($ufirst eq 'R2' && $tail =~ /^(\s+$id\s*,)(.*)$/s) {
     $tail = $1 . rename_in($2, \%sym);
@@ -198,8 +219,7 @@ sub rewrite_line ($file, $n, $line) {
   }
 
   $code = "$label$ws$first$tail";
-  log_change($file, $n, 'rename', trim($orig), trim($code))
-    unless $orig eq $code || $code =~ /\bR2\b/ && $orig =~ /^\s*R\s/;
+  log_change($file, $n, 'rename', trim($orig), trim($code)) unless $logged;
 
   # DB OFFSET X  ->  DB LOW (OFFSET X);  MOV DL,OFFSET X  ->  MOV DL,LOW (OFFSET X)
   my $before = $code;
@@ -308,48 +328,10 @@ sub forward_equate ($file, $lines) {
   die "$file: forward-equate did not settle\n";
 }
 
-# The canonical absolute form of $path, which need not exist yet.
-sub canonical ($path) {
-  my $p = File::Spec->rel2abs($path) =~ s{(?<=.)/+\z}{}r;
-  my @tail;
-  until(-e $p || -l $p) {
-    my $base = basename($p);
-    die "$path: '.' and '..' are not allowed below a missing directory\n"
-      if $base eq '.' || $base eq '..';
-    unshift @tail, $base;
-    $p = dirname($p);
-  }
-  my $abs = abs_path($p) // die "$path: $!\n";
-  return join '/', $abs eq '/' ? '' : $abs, @tail;
-}
-
-# Die unless $dest is safe to delete and rewrite (see DESTINATION).
-sub check_dest ($dest, $checkout = $root) {
-  my $abs = canonical($dest);
-  my $top = canonical($checkout);
-  die "$dest: refusing to overwrite the checkout or a directory above it\n"
-    if $abs eq $top || index("$top/", "$abs/") == 0 || $abs eq '';
-  die "$dest: inside the checkout, the destination must be under build/\n"
-    if index($abs, "$top/") == 0 && index($abs, "$top/build/") != 0;
-  return $abs unless -e $abs || -l $abs;
-  die "$dest: not a directory\n" if -l $abs || !-d $abs;
-  opendir my $dh, $abs or die "$dest: $!\n";
-  my @entries = grep { $_ ne '.' && $_ ne '..' } readdir $dh;
-  die "$dest: not empty and not made by prepare-tree (no $MARKER); refusing to delete it\n"
-    if @entries && !-f "$abs/$MARKER";
-  return $abs;
-}
-
 sub main ($dest = "$root/build/src", $src = "$root/upstream") {
   @log = ();
   %count = ();
-  my $abs = check_dest($dest);
-
-  remove_tree($abs, { error => \my $err }) if -e $abs;
-  die "$dest: cannot delete: " . join(', ', map { values %$_ } @$err) . "\n"
-    if $err && @$err;
-  make_path($abs);
-  spew("$abs/$MARKER", "Made by scripts/prepare-tree, which deletes and rewrites this directory.\n");
+  my $abs = reset_outdir($dest, 'prepare-tree');
 
   opendir my $dh, $src or die "$src: $!\n";
   my @files = sort grep { -f "$src/$_" } readdir $dh;

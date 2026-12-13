@@ -1,0 +1,95 @@
+#!/bin/sh
+#
+# Check that MASM and JWasm generate the same code for the upstream modules
+# (docs/DESIGN.md, M1). Objects cannot be compared directly: MASM leaves
+# near calls and constant offsets to fixups that JWasm resolves itself. So
+# both sets are linked with the same linker (wlink), in the same order, with
+# the same stand-ins for the OEM routines that do not exist yet, and the two
+# executables must be byte-identical.
+#
+# The stand-ins are one RET per symbol listed in docs/symbols.md, assembled
+# by JWasm into a module of their own linked last. This is a stop-gap until
+# the OEM layer exists and the real GWBASIC.EXE can be compared.
+#
+# Both object directories must hold exactly one object per module of the
+# prepared source in SRCDIR: two sets missing the same module could
+# otherwise link to identical executables.
+#
+# Needs JWASM_EXE and WATCOM (source build/tools.env).
+#
+# usage: scripts/link-compare SYMBOLS.md SRCDIR MASM_OBJDIR JWASM_OBJDIR WORKDIR
+
+set -eu
+
+[ $# -eq 5 ] || { echo "usage: $0 SYMBOLS.md SRCDIR MASM_OBJDIR JWASM_OBJDIR WORKDIR" >&2; exit 2; }
+: "${JWASM_EXE:?source build/tools.env}" "${WATCOM:?source build/tools.env}"
+root=$(cd "$(dirname "$0")/.." && pwd)
+# Absolute paths, as the links run in subdirectories of WORKDIR.
+symbols=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+src=$(cd "$2" && pwd)
+masm=$(cd "$3" && pwd)
+jwasm=$(cd "$4" && pwd)
+work=$5
+
+expected=$(cd "$src" && ls | sed -n 's/\.ASM$/.OBJ/p' | LC_ALL=C sort)
+[ -n "$expected" ] || { echo "$0: no modules in $src" >&2; exit 1; }
+list() { (cd "$1" && ls | grep '\.OBJ$' | LC_ALL=C sort); }
+for dir in "$masm" "$jwasm"; do
+  if [ "$(list "$dir")" != "$expected" ]; then
+    echo "$0: $dir does not hold one object per module of $src:" >&2
+    for o in $expected; do
+      [ -f "$dir/$o" ] || echo "  missing: $o" >&2
+    done
+    for o in $(list "$dir"); do
+      echo "$expected" | grep -qxF "$o" || echo "  extra: $o" >&2
+    done
+    exit 1
+  fi
+done
+
+# Refuses, deleting nothing, unless WORKDIR is safe to delete (OutDir.pm).
+work=$("$root/scripts/reset-outdir" link-compare "$work")
+mkdir -p "$work/masm" "$work/jwasm"
+
+{
+  printf "CSEG\tSEGMENT PUBLIC 'CODESG'\r\n"
+  sed -n 's/^| `\([^`]*\)` |.*/\1/p' "$symbols" | while read -r s; do
+    printf '\tPUBLIC\t%s\r\n%s:\tRET\r\n' "$s" "$s"
+  done
+  printf 'CSEG\tENDS\r\n\tEND\r\n'
+} > "$work/STUBS.ASM"
+# Without any JWASM variable of the caller's: JWasm reads options from it.
+(cd "$work" && env -u JWASM "$JWASM_EXE" -q -Zm -Zj -FoSTUBS.OBJ STUBS.ASM)
+
+for set in masm jwasm; do
+  eval "objs=\$$set"
+  cp "$objs"/*.OBJ "$work/STUBS.OBJ" "$work/$set/"
+  (
+    cd "$work/$set"
+    {
+      echo 'format dos'
+      echo 'name TRIAL.EXE'
+      echo 'option quiet, dosseg, map=TRIAL.MAP'
+      echo "$expected" | sed 's/^/file /'
+      echo 'file STUBS.OBJ'
+    } > trial.lnk
+    "$WATCOM/binl64/wlink" @trial.lnk > link.out 2>&1 \
+      || { cat link.out >&2; echo "$0: $set link failed" >&2; exit 1; }
+  )
+done
+
+a="$work/masm/TRIAL.EXE"
+b="$work/jwasm/TRIAL.EXE"
+if ! cmp -s "$a" "$b"; then
+  # cmp -l lists differences only where both files have bytes.
+  size_a=$(wc -c < "$a")
+  size_b=$(wc -c < "$b")
+  shorter=$((size_a < size_b ? size_a : size_b))
+  echo "$0: MASM and JWasm executables differ: MASM's is $size_a bytes, JWasm's $size_b;" \
+    "$(cmp -l "$a" "$b" 2>/dev/null | wc -l) of the first $shorter bytes differ" >&2
+  echo "first differences (offset, then octal MASM and JWasm bytes):" >&2
+  cmp -l "$a" "$b" 2>/dev/null | head -10 >&2 || true
+  echo "maps: $work/masm/TRIAL.MAP $work/jwasm/TRIAL.MAP" >&2
+  exit 1
+fi
+echo "MASM and JWasm objects link to identical executables ($(wc -c < "$work/masm/TRIAL.EXE") bytes, $(echo "$expected" | wc -l) modules)"

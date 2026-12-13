@@ -9,14 +9,21 @@
 #                        tree matches t/golden/, and that docs/symbols.md is
 #                        current and agrees with a trial link
 #   make golden          rewrite t/golden/ after a deliberate change to prepare-tree
+#
+# Local only, never in CI (needs dosbox-x; see scripts/reference-build):
+#
+#   make reference       assemble every module with MASM 5.10 under DOSBox-X
+#   make check-reference check that MASM's and JWasm's objects link to
+#                        identical executables
 
 SRC      := build/src
 OBJ      := build/analysis
+MASM     := build/masm
 TOOLS    := build/tools.env
 JWFLAGS  := -q -Zm -Zj -fpc
 
 .PHONY: all prepare analysis symbols check test check-upstream check-prepare \
-        check-symbols golden clean FORCE
+        check-symbols golden reference check-reference clean FORCE
 
 # A recipe that fails or is interrupted must not leave a target that looks current.
 .DELETE_ON_ERROR:
@@ -35,13 +42,15 @@ $(SRC)/PREPARE.LOG: scripts/prepare-tree $(wildcard upstream/*)
 
 # Assemble every module of the prepared tree. Not a build of GWBASIC.EXE:
 # the OEM layer does not exist yet, so the objects are only analysed.
+# JWasm takes options from a JWASM environment variable; one the caller
+# happens to have set must not change the build, so it is unset.
 analysis: $(OBJ)/.stamp
 
 $(OBJ)/.stamp: $(SRC)/PREPARE.LOG $(TOOLS)
 	rm -rf $(OBJ)
 	mkdir -p $(OBJ)
 	. ./$(TOOLS) && cd $(SRC) && for f in *.ASM; do \
-	  "$$JWASM" $(JWFLAGS) -Fo$(CURDIR)/$(OBJ)/$${f%.ASM}.OBJ $$f || exit 1; \
+	  env -u JWASM "$$JWASM_EXE" $(JWFLAGS) -Fo$(CURDIR)/$(OBJ)/$${f%.ASM}.OBJ $$f || exit 1; \
 	done
 	touch $@
 
@@ -84,5 +93,17 @@ check-symbols: $(OBJ)/.stamp $(TOOLS)
 	diff -u build/report-undefined.txt build/link-undefined.txt
 	@echo "docs/symbols.md is current and matches the trial link ($$(wc -l < build/link-undefined.txt) symbols)"
 
+# Not a file target: the manifest's timestamp proves nothing. --check
+# verifies the inputs and every object against it; if that fails, saying
+# why, the build is run again.
+reference: $(SRC)/PREPARE.LOG
+	scripts/reference-build --check $(SRC) $(MASM) || scripts/reference-build $(SRC) $(MASM)
+
+# Until the OEM layer exists, the 63 missing routines are stand-ins
+# (scripts/link-compare); then this compares the real GWBASIC.EXE.
+check-reference: reference $(OBJ)/.stamp $(TOOLS)
+	. ./$(TOOLS) && scripts/link-compare docs/symbols.md $(SRC) $(MASM)/OBJ $(OBJ) build/link-compare
+
 clean:
-	rm -rf $(SRC) $(OBJ) $(TOOLS) build/symbols.md build/*-undefined.txt build/prepared.sha256
+	rm -rf $(SRC) $(OBJ) $(MASM) $(TOOLS) build/symbols.md build/*-undefined.txt \
+	  build/prepared.sha256 build/link-compare

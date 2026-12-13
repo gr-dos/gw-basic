@@ -1,0 +1,18 @@
+#!/usr/bin/env perl
+#
+# Stand-in for JWasm in tests of scripts/link-compare: writes the -Fo
+# object as the source, prefixed. Like the real one, it would take extra
+# options from the JWASM environment variable, so it fails if that is set.
+
+use 5.042;
+use warnings;
+
+die "fake jwasm: JWASM is set ($ENV{JWASM})\n" if exists $ENV{JWASM};
+my ($obj) = map { /^-Fo(.+)$/ ? $1 : () } @ARGV or die "fake jwasm: no -Fo\n";
+my ($src) = grep { !/^-/ } @ARGV or die "fake jwasm: no source\n";
+open my $in, '<:raw', $src or die "$src: $!";
+local $/;
+my $data = <$in>;
+open my $out, '>:raw', $obj or die "$obj: $!";
+print $out "stubs:$data";
+close $out or die;

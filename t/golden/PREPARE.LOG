@@ -178,7 +178,9 @@ IBMRES.ASM(60) r-to-r2: R FOR => R2 FOR,FOR_
 IBMRES.ASM(67) r-to-r2: R GOTO => R2 GOTO,GOTO_
 IBMRES.ASM(107) r-to-r2: R WHILE => R2 WHILE,WHILE_
 IBMRES.ASM(114) r-to-r2: R OPTION => R2 OPTION,OPTION_
+IBMRES.ASM(180) quote-arg: T INSTR => T <INSTR>
 IBMRES.ASM(393) byte-offset: DB	OFFSET $GOTO => DB	LOW (OFFSET $GOTO)
+IBMRES.ASM(402) quote-arg: Q INSTR => Q <INSTR>
 IBMRES.ASM(480) byte-offset: DB	OFFSET SPCTK => DB	LOW (OFFSET SPCTK)
 IBMRES.ASM(499) byte-offset: DB	OFFSET TABTK => DB	LOW (OFFSET TABTK)
 IBMRES.ASM(529) byte-offset: DB	OFFSET PLUSTK => DB	LOW (OFFSET PLUSTK)
@@ -241,5 +243,6 @@ forward-equate: 5
 join-math:     1
 marker-equate: 1
 movs-cs:       3
+quote-arg:     2
 r-to-r2:       5
 rename:        122

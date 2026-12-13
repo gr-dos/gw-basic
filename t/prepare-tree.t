@@ -42,6 +42,16 @@ subtest 'rename-symbol: reserved-word macros are left alone' => sub {
   is rw("\t%OUT\tNAME"),    "\t%OUT\tNAME";
 };
 
+subtest 'quote-arg' => sub {
+  is rw("\tQ\tINSTR"),        "\tQ\t<INSTR>",     'Q';
+  is rw("\tT\tINSTR"),        "\tT\t<INSTR>",     'T';
+  is rw("\tqf\tinstr  "),     "\tqf\t<instr>  ",  'lower case, trailing space';
+  is rw("\tQ\tINSTR ; X"),    "\tQ\t<INSTR> ; X", 'comment';
+  is rw("\tQ\tINPUT"),        "\tQ\tINPUT",       'other keywords untouched';
+  is rw("\tQ\tINSTR,X"),      "\tQ\tINSTR,X",     'only a lone argument';
+  is rw("\tCALL\tINSTR"),     "\tCALL\tINSTR_",   'elsewhere INSTR is renamed';
+};
+
 subtest 'r-to-r2' => sub {
   is rw("\tR\tFOR"),        "\tR2\tFOR,FOR_",   'R of a renamed keyword';
   is rw("\tR\tPRINT"),      "\tR\tPRINT",       'R of any other keyword';
@@ -93,12 +103,14 @@ subtest 'every change is logged' => sub {
   rw("\tCALL\tFDIV");
   rw("\tDB\tOFFSET C");
   rw("\tR\tFOR");
+  rw("\tQ\tINSTR");
   rw("\tMOV\tAX,BX");
   is_deeply \@log, [
     "T.ASM(1) rename: CALL\tFDIV => CALL\tFDIV_",
     "T.ASM(1) byte-offset: DB\tOFFSET C => DB\tLOW (OFFSET C)",
     "T.ASM(1) r-to-r2: R FOR => R2 FOR,FOR_",
-  ];
+    "T.ASM(1) quote-arg: Q INSTR => Q <INSTR>",
+  ], 'one entry per change, under its own rule';
 };
 
 subtest 'COMMENT blocks are copied unchanged' => sub {
@@ -128,48 +140,13 @@ subtest 'marker-equate' => sub {
   like $@, qr/not found/, 'fails when the pattern is missing';
 };
 
-subtest 'check_dest refuses unsafe destinations' => sub {
-  my $top = tempdir(CLEANUP => 1);
-  my $co = "$top/checkout";
-  mkdir $_ for $co, "$co/upstream", "$co/build", "$co/build/src", "$co/build/empty", "$co/build/full";
-  touch("$co/upstream/GWMAIN.ASM");
-  touch("$co/build/src/.prepare-tree");
-  touch("$co/build/src/OLD.ASM");
-  touch("$co/build/full/keep");
-  touch("$co/build/file");
-  symlink "$co/upstream", "$co/build/link" or die;
-
-  my %refused = (
-    'the checkout'                => [ $co,                       qr/checkout or a directory above/ ],
-    'checkout with trailing /'    => [ "$co/",                    qr/checkout or a directory above/ ],
-    'checkout through ..'         => [ "$co/upstream/..",         qr/checkout or a directory above/ ],
-    'an ancestor'                 => [ $top,                      qr/checkout or a directory above/ ],
-    'the root'                    => [ '/',                       qr/checkout or a directory above/ ],
-    'upstream/'                   => [ "$co/upstream",            qr/under build/ ],
-    'inside upstream/'            => [ "$co/upstream/new",        qr/under build/ ],
-    'symlink to upstream/'        => [ "$co/build/link",          qr/under build/ ],
-    'build/ itself'               => [ "$co/build",               qr/under build/ ],
-    'non-empty without marker'    => [ "$co/build/full",          qr/no \.prepare-tree/ ],
-    'a file'                      => [ "$co/build/file",          qr/not a directory/ ],
-    '.. below a missing dir'      => [ "$co/build/new/../../upstream", qr/not allowed/ ],
-    'outside, without marker'     => [ $top,                      qr/checkout or a directory above/ ],
-  );
-  for my $name (sort keys %refused) {
-    my ($dest, $re) = $refused{$name}->@*;
-    eval { check_dest($dest, $co) };
-    like $@, $re, "refuses $name";
-  }
-
-  my $outside = tempdir(CLEANUP => 1);
-  touch("$outside/keep");
-  eval { check_dest($outside, $co) };
-  like $@, qr/no \.prepare-tree/, 'refuses a non-empty directory outside the checkout';
-
-  ok eval { check_dest("$co/build/src", $co); 1 },     'accepts a tree it made' or diag $@;
-  ok eval { check_dest("$co/build/empty", $co); 1 },   'accepts an empty directory' or diag $@;
-  ok eval { check_dest("$co/build/new/src", $co); 1 }, 'accepts a missing directory' or diag $@;
-  ok -e "$co/upstream/GWMAIN.ASM", 'upstream untouched';
-  ok -e "$co/build/full/keep",     'unmarked directory untouched';
+# The checks themselves are tested in t/outdir.t.
+subtest 'main refuses an unsafe destination' => sub {
+  my $dir = tempdir(CLEANUP => 1);
+  touch("$dir/keep");
+  eval { main($dir, "$FindBin::Bin/../upstream") };
+  like $@, qr/no \.prepare-tree/, 'refused';
+  ok -e "$dir/keep", 'nothing deleted';
 };
 
 subtest 'main writes a marked tree and PREPARE.LOG last' => sub {

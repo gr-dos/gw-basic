@@ -25,6 +25,14 @@ make check    # tests pass; upstream/ is unmodified; build/src matches t/golden/
               # docs/symbols.md is current and agrees with a trial link
 ```
 
+The reference build runs MASM 5.10 from MS-DOS 4.00 under DOSBox-X. It needs
+`dosbox-x` and runs locally only, never in CI:
+
+```sh
+make reference          # assemble every module with MASM 5.10
+make check-reference    # MASM's and JWasm's objects link to identical executables
+```
+
 ## License
 
 MIT. `upstream/` is Microsoft's, under its own MIT license; everything else
