@@ -58,7 +58,8 @@ mkdir -p "$work/masm" "$work/jwasm"
   done
   printf 'CSEG\tENDS\r\n\tEND\r\n'
 } > "$work/STUBS.ASM"
-(cd "$work" && "$JWASM_EXE" -q -Zm -Zj -FoSTUBS.OBJ STUBS.ASM)
+# Without any JWASM variable of the caller's: JWasm reads options from it.
+(cd "$work" && env -u JWASM "$JWASM_EXE" -q -Zm -Zj -FoSTUBS.OBJ STUBS.ASM)
 
 for set in masm jwasm; do
   eval "objs=\$$set"

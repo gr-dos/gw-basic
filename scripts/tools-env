@@ -20,7 +20,8 @@ watcom=$("$root/scripts/fetch-watcom")
 
 [ -x "$jwasm" ] || { echo "$0: $jwasm is not executable" >&2; exit 1; }
 [ -x "$watcom/binl64/wlink" ] || { echo "$0: $watcom/binl64/wlink is not executable" >&2; exit 1; }
-"$jwasm" -h 2>&1 | grep -q '^JWasm v' \
+# Without any JWASM variable of the caller's, from which JWasm reads options.
+env -u JWASM "$jwasm" -h 2>&1 | grep -q '^JWasm v' \
   || { echo "$0: $jwasm does not run" >&2; exit 1; }
 "$watcom/binl64/wlink" '-?' < /dev/null 2>&1 | grep -q '^Open Watcom Linker' \
   || { echo "$0: $watcom/binl64/wlink does not run" >&2; exit 1; }

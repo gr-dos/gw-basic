@@ -42,13 +42,15 @@ $(SRC)/PREPARE.LOG: scripts/prepare-tree $(wildcard upstream/*)
 
 # Assemble every module of the prepared tree. Not a build of GWBASIC.EXE:
 # the OEM layer does not exist yet, so the objects are only analysed.
+# JWasm takes options from a JWASM environment variable; one the caller
+# happens to have set must not change the build, so it is unset.
 analysis: $(OBJ)/.stamp
 
 $(OBJ)/.stamp: $(SRC)/PREPARE.LOG $(TOOLS)
 	rm -rf $(OBJ)
 	mkdir -p $(OBJ)
 	. ./$(TOOLS) && cd $(SRC) && for f in *.ASM; do \
-	  "$$JWASM_EXE" $(JWFLAGS) -Fo$(CURDIR)/$(OBJ)/$${f%.ASM}.OBJ $$f || exit 1; \
+	  env -u JWASM "$$JWASM_EXE" $(JWFLAGS) -Fo$(CURDIR)/$(OBJ)/$${f%.ASM}.OBJ $$f || exit 1; \
 	done
 	touch $@
 

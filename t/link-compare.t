@@ -44,6 +44,12 @@ subtest 'identical objects' => sub {
     'objects linked in order, then the stand-ins';
 };
 
+subtest "the caller's JWASM does not reach jwasm" => sub {
+  # t/fake/jwasm fails if JWASM is set, as the real one would take options from it.
+  my ($status, $out) = compare(objs(A => 'a', B => 'b'), JWASM => '-Zf');
+  is $status, 0, 'pass' or diag $out;
+};
+
 subtest 'different objects' => sub {
   my ($status, $out) = compare(objs(A => 'a', B => { masm => 'bxx', jwasm => 'cxx' }));
   isnt $status, 0, 'fail';
