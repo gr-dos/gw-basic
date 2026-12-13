@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# Write the toolchain environment (JWASM, WATCOM) for the Makefile to OUT.
+# Write the toolchain environment (JWASM_EXE, WATCOM) for the Makefile to OUT.
 # Runs on every build: the fetch scripts are idempotent and only rebuild
 # what is missing, so deleting build/tools or moving the checkout is
 # repaired here. Each tool is checked to exist and run, and OUT records its
@@ -32,7 +32,9 @@ jwasm_sha256=$(sha256sum < "$jwasm" | cut -c1-64)
 wlink_sha256=$(sha256sum < "$watcom/binl64/wlink" | cut -c1-64)
 
 mkdir -p "$(dirname "$out")"
-printf 'JWASM=%s\nWATCOM=%s\nexport WATCOM\nJWASM_SHA256=%s\nWLINK_SHA256=%s\n' \
+# JWASM_EXE, not JWASM: JWasm reads options from an environment variable
+# named JWASM.
+printf 'JWASM_EXE=%s\nWATCOM=%s\nexport JWASM_EXE WATCOM\nJWASM_SHA256=%s\nWLINK_SHA256=%s\n' \
   "$jwasm" "$watcom" "$jwasm_sha256" "$wlink_sha256" > "$out.tmp"
 if cmp -s "$out.tmp" "$out"; then
   rm -f "$out.tmp"

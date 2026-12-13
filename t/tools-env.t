@@ -38,7 +38,9 @@ sub env_file () {
 
 run();
 my $first = env_file();
-like $first, qr/^JWASM=\Q$jwasm\E$/m,           'JWASM';
+like $first, qr/^JWASM_EXE=\Q$jwasm\E$/m,       'JWASM_EXE';
+like $first, qr/^export JWASM_EXE WATCOM$/m,     'exported';
+unlike $first, qr/^JWASM=/m, 'not JWASM, which JWasm reads options from';
 like $first, qr/^WATCOM=\Q$co\E\/tools\/watcom$/m, 'WATCOM';
 like $first, qr/^JWASM_SHA256=[0-9a-f]{64}$/m,   'JWASM_SHA256';
 like $first, qr/^WLINK_SHA256=[0-9a-f]{64}$/m,   'WLINK_SHA256';
@@ -55,7 +57,7 @@ run();
 my $second = env_file();
 isnt $second, $first, 'replaced jwasm at the same path: contents change';
 isnt +(stat $env)[1], $inode, 'replaced jwasm: file replaced';
-is +($second =~ /^JWASM=(.*)$/m)[0], $jwasm, 'path is the same';
+is +($second =~ /^JWASM_EXE=(.*)$/m)[0], $jwasm, 'path is the same';
 
 # Likewise for the linker.
 script($wlink, "echo 'Open Watcom Linker Version 2.0'\n# another snapshot\n");

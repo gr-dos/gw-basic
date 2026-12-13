@@ -41,7 +41,7 @@ $(OBJ)/.stamp: $(SRC)/PREPARE.LOG $(TOOLS)
 	rm -rf $(OBJ)
 	mkdir -p $(OBJ)
 	. ./$(TOOLS) && cd $(SRC) && for f in *.ASM; do \
-	  "$$JWASM" $(JWFLAGS) -Fo$(CURDIR)/$(OBJ)/$${f%.ASM}.OBJ $$f || exit 1; \
+	  "$$JWASM_EXE" $(JWFLAGS) -Fo$(CURDIR)/$(OBJ)/$${f%.ASM}.OBJ $$f || exit 1; \
 	done
 	touch $@
 
