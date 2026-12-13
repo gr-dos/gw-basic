@@ -17,8 +17,10 @@
 #   make check           run the tests in t/; check upstream/, that the prepared
 #                        tree matches t/golden/, that docs/symbols.md is
 #                        current and agrees with a trial link, that two clean
-#                        builds are identical (check-determinism), and that
-#                        GWBASIC.EXE runs only 8086 instructions (check-8086)
+#                        builds are identical (check-determinism), that
+#                        GWBASIC.EXE is byte-identical to the MASM/LINK one
+#                        (check-identity), and that it runs only 8086
+#                        instructions (check-8086)
 #   make golden          rewrite t/golden/ after a deliberate change to prepare-tree
 #
 # Local only, never in CI (needs dosbox-x; see scripts/reference-build):
@@ -26,8 +28,9 @@
 #   make reference       assemble every module with MASM 5.10 and link
 #                        build/masm/GWBASIC.EXE with LINK 3.65, under DOSBox-X
 #   make check-reference check that MASM's and JWasm's objects link to
-#                        identical executables, and that two MASM builds are
-#                        identical
+#                        identical executables, that two MASM builds are
+#                        identical, and that LINK's GWBASIC.EXE is the one
+#                        docs/reference-build.sha256 records
 #   make smoke-reference run the smoke test on build/masm/GWBASIC.EXE
 
 SRC      := build/src
@@ -41,7 +44,7 @@ TOOLS    := build/tools.env
 JWFLAGS  := -q -Zm -Zj -fpc
 
 .PHONY: all prepare analysis symbols gwbasic smoke oem-test run-tests harness-test check test check-upstream \
-        check-determinism check-8086 \
+        check-determinism check-identity check-8086 \
         check-prepare check-symbols golden reference check-reference \
         smoke-reference clean FORCE
 
@@ -98,6 +101,13 @@ $(CHK8086)/.stamp: $(SRC)/PREPARE.LOG $(wildcard src/oem/*.ASM) $(TOOLS)
 	done
 	touch $@
 
+# GWBASIC.EXE is byte-identical to the one MASM 5.10 and LINK 3.65 make
+# (make reference), whose SHA-256 is recorded; check-reference checks that
+# record is still LINK's.
+check-identity: $(EXE)
+	cd $(dir $(EXE)) && sha256sum -c --quiet $(CURDIR)/docs/reference-build.sha256
+	@echo "check-identity: $(EXE) is byte-identical to the MASM/LINK reference build"
+
 # Two clean builds, in copies of the checkout, give identical bytes.
 check-determinism: $(TOOLS)
 	scripts/check-determinism build/determinism
@@ -145,7 +155,7 @@ docs/symbols.md: $(OBJ)/.stamp scripts/symbol-report
 	scripts/symbol-report $(SRC) $(OBJ) > $@.tmp
 	mv $@.tmp $@
 
-check: test check-upstream check-prepare check-symbols check-determinism check-8086
+check: test check-upstream check-prepare check-symbols check-determinism check-identity check-8086
 
 test:
 	prove t
@@ -193,6 +203,8 @@ check-reference: reference $(OBJ)/.stamp $(OEMOBJ)/.stamp $(TOOLS)
 	. ./$(TOOLS) && scripts/link-compare $(SRC) src/oem $(MASM)/OBJ $(MASM)/OEMOBJ \
 	  $(OBJ) $(OEMOBJ) build/link-compare
 	scripts/check-determinism --reference build/determinism-masm
+	cd $(MASM) && sha256sum -c --quiet $(CURDIR)/docs/reference-build.sha256
+	@echo "check-reference: docs/reference-build.sha256 is LINK's GWBASIC.EXE"
 
 smoke-reference: reference
 	scripts/smoke-test $(MASM)/GWBASIC.EXE build/smoke-masm
