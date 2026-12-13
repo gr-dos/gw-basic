@@ -15,8 +15,10 @@
 #   make harness-test    check the harness fails as it should, on tests/harness
 #                        (scripts/harness-test)
 #   make check           run the tests in t/; check upstream/, that the prepared
-#                        tree matches t/golden/, and that docs/symbols.md is
-#                        current and agrees with a trial link
+#                        tree matches t/golden/, that docs/symbols.md is
+#                        current and agrees with a trial link, that two clean
+#                        builds are identical (check-determinism), and that
+#                        GWBASIC.EXE runs only 8086 instructions (check-8086)
 #   make golden          rewrite t/golden/ after a deliberate change to prepare-tree
 #
 # Local only, never in CI (needs dosbox-x; see scripts/reference-build):
@@ -24,7 +26,8 @@
 #   make reference       assemble every module with MASM 5.10 and link
 #                        build/masm/GWBASIC.EXE with LINK 3.65, under DOSBox-X
 #   make check-reference check that MASM's and JWasm's objects link to
-#                        identical executables
+#                        identical executables, and that two MASM builds are
+#                        identical
 #   make smoke-reference run the smoke test on build/masm/GWBASIC.EXE
 
 SRC      := build/src
@@ -33,10 +36,12 @@ OEMOBJ   := build/oem
 EXE      := build/GWBASIC.EXE
 DOSTESTS := build/tests
 MASM     := build/masm
+CHK8086  := build/8086
 TOOLS    := build/tools.env
 JWFLAGS  := -q -Zm -Zj -fpc
 
 .PHONY: all prepare analysis symbols gwbasic smoke oem-test run-tests harness-test check test check-upstream \
+        check-determinism check-8086 \
         check-prepare check-symbols golden reference check-reference \
         smoke-reference clean FORCE
 
@@ -78,6 +83,29 @@ $(OEMOBJ)/.stamp: $(wildcard src/oem/*.ASM) $(TOOLS)
 	done
 	touch $@
 
+# The 8086 gate (docs/DESIGN.md): the same modules again with line numbers
+# (-Zd), so that scripts/check-8086 can tell code from data in GWBASIC.EXE.
+# The build above shows their warnings; here every module would also warn
+# that CODESG is not class CODE, so warnings are off (-W0).
+$(CHK8086)/.stamp: $(SRC)/PREPARE.LOG $(wildcard src/oem/*.ASM) $(TOOLS)
+	rm -rf $(CHK8086)
+	mkdir -p $(CHK8086)/ms $(CHK8086)/oem
+	. ./$(TOOLS) && cd $(SRC) && for f in *.ASM; do \
+	  env -u JWASM "$$JWASM_EXE" $(JWFLAGS) -Zd -W0 -Fo$(CURDIR)/$(CHK8086)/ms/$${f%.ASM}.OBJ $$f || exit 1; \
+	done
+	. ./$(TOOLS) && cd src/oem && for f in *.ASM; do \
+	  env -u JWASM "$$JWASM_EXE" $(JWFLAGS) -Zd -W0 -Fo$(CURDIR)/$(CHK8086)/oem/$${f%.ASM}.OBJ $$f || exit 1; \
+	done
+	touch $@
+
+# Two clean builds, in copies of the checkout, give identical bytes.
+check-determinism: $(TOOLS)
+	scripts/check-determinism build/determinism
+
+check-8086: $(EXE) $(CHK8086)/.stamp scripts/check-8086 docs/8086-allowlist.txt
+	scripts/check-8086 $(EXE) build/GWBASIC.MAP docs/8086-allowlist.txt \
+	  $(CHK8086)/ms $(SRC) $(CHK8086)/oem src/oem
+
 gwbasic: $(EXE)
 
 $(EXE): $(OBJ)/.stamp $(OEMOBJ)/.stamp scripts/link-gwbasic scripts/lib/link-order.sh $(TOOLS)
@@ -117,7 +145,7 @@ docs/symbols.md: $(OBJ)/.stamp scripts/symbol-report
 	scripts/symbol-report $(SRC) $(OBJ) > $@.tmp
 	mv $@.tmp $@
 
-check: test check-upstream check-prepare check-symbols
+check: test check-upstream check-prepare check-symbols check-determinism check-8086
 
 test:
 	prove t
@@ -159,10 +187,12 @@ reference: $(SRC)/PREPARE.LOG
 	  || scripts/reference-build $(SRC) src/oem $(MASM)
 
 # MASM's objects and JWasm's, each linked into GWBASIC.EXE by wlink, must
-# give identical executables.
+# give identical executables; and a second MASM build must be the same as
+# the first.
 check-reference: reference $(OBJ)/.stamp $(OEMOBJ)/.stamp $(TOOLS)
 	. ./$(TOOLS) && scripts/link-compare $(SRC) src/oem $(MASM)/OBJ $(MASM)/OEMOBJ \
 	  $(OBJ) $(OEMOBJ) build/link-compare
+	scripts/check-determinism --reference build/determinism-masm
 
 smoke-reference: reference
 	scripts/smoke-test $(MASM)/GWBASIC.EXE build/smoke-masm
@@ -170,4 +200,5 @@ smoke-reference: reference
 clean:
 	rm -rf $(SRC) $(OBJ) $(OEMOBJ) $(MASM) $(TOOLS) build/symbols.md build/*-undefined.txt \
 	  build/prepared.sha256 build/link-compare $(EXE) build/GWBASIC.MAP build/smoke \
-	  build/smoke-masm $(DOSTESTS) build/oem-test build/run-tests build/harness-test
+	  build/smoke-masm $(DOSTESTS) build/oem-test build/run-tests build/harness-test $(CHK8086) \
+	  build/determinism build/determinism-masm
