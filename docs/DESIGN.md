@@ -70,10 +70,10 @@ The MASM build exists only to prove the JWasm build correct. CI runs only the Li
 | --- | --- |
 | `upstream/` | Microsoft source at `edf82c2`, byte for byte, with its `LICENSE`; commit and tree hashes in `docs/provenance.md` |
 | `src/oem/` | Our OEM modules, MIT, with per-file headers |
-| `scripts/` | `prepare-tree`, `fetch-grdos`, `fetch-jwasm`, `fetch-watcom`, `tools-env`, `check-upstream`, `symbol-report`, `trial-link` (M0); `reference-build`, `link-compare`, `link-gwbasic`, `smoke-test`, `oem-test`, `fetch-grdos-image` (M1a); `check-8086`, `run-tests` (later) |
-| `tests/` | `oem/`: DOS programs that test one OEM module (M1a); `.BAS` corpus, golden output, and the DOS-side harness (later) |
+| `scripts/` | `prepare-tree`, `fetch-grdos`, `fetch-jwasm`, `fetch-watcom`, `tools-env`, `check-upstream`, `symbol-report`, `trial-link` (M0); `reference-build`, `link-compare`, `link-gwbasic`, `smoke-test`, `oem-test`, `fetch-grdos-image` (M1a); `run-tests` (M1b); `check-8086` (later) |
+| `tests/` | `oem/`: DOS programs that test one OEM module (M1a); `bas/`: `.BAS` tests with golden output, run by the harness (M1b), growing into the corpus (M3) |
 | `docs/` | `provenance.md`, `symbols.md` (M0); `oem-interface.md` (M1a); feature matrix, dialect notes, `reference-build.sha256` (later) |
-| `Makefile` | `make` builds `build/GWBASIC.EXE`, `make check` runs both reproducibility checks, `make test` runs QEMU, `make dist` makes the zip |
+| `Makefile` | `make` builds `build/GWBASIC.EXE`, `make check` runs both reproducibility checks, `make test` runs QEMU, `make dist` makes the zip. For now `make test` runs `t/`, and the QEMU harness is `make run-tests`; M3 settles the names |
 
 ### Reproducibility checks
 
@@ -118,11 +118,17 @@ Every test runs headless in CI except real-hardware runs. A test passes when an 
 2. A DOS batch harness (`RUN.BAT`) runs each test in turn, then sends `RESULT.TXT` and begin/end markers to COM1 using DOS itself (for example `TYPE RESULT.TXT > AUX`).
 3. On the host, `scripts/run-tests` reads the COM1 log and diffs each result against its golden file.
 
-GW-BASIC writes to the screen through BIOS, so DOS `>` redirection of the interpreter's own output probably captures nothing. The harness therefore relies on result files. Before we depend on it, M1 checks that `SYSTEM` returns cleanly to the batch file and that files written by the interpreter are fully flushed.
+GW-BASIC writes to the screen through BIOS, so DOS `>` redirection of the interpreter's own output probably captures nothing. The harness therefore relies on result files. M1b checked that `SYSTEM` returns cleanly to the batch file and that files written by the interpreter are fully flushed, a file left open included (`tests/bas/FLUSH.BAS`).
+
+As built in M1b (`scripts/run-tests`, `scripts/lib/Harness.pm`), `RUN.BAT` also sends `GWB-START NAME` before each test, and `GWB-DONE` at the end. A test that has not reported 20 seconds after it started fails as hung; the host then types Ctrl-C and `SYSTEM` so the other tests still run. Nothing is typed while tests pass.
+
+This 1983 GW-BASIC writes sequential files as whole 128-byte FCB records, with a Ctrl-Z after the text (`GIODSK.ASM`, `DSKCLS` and `$WRITS`). `TYPE` stops at the Ctrl-Z, so results are unaffected, but `LOF` gives the size in whole records: 128 for a short file.
 
 ### Disk layout
 
-Tests use the layout the full distribution ships with. QEMU boots the frozen 360 KB GR-DOS floppy unchanged as `A:`. A separate HD/CF image is attached as `C:`, holding `GWBASIC.EXE`, the `.BAS` tests and `RUN.BAT`. Nothing assumes the boot floppy can start GW-BASIC by itself. How `RUN.BAT` gets started is decided in M1: either a test-only copy of the floppy whose `AUTOEXEC.BAT` only calls `C:\RUN.BAT`, or booting the full distribution's HD image directly if GR-DOS supports that.
+Tests use the layout the full distribution ships with. QEMU boots the frozen 360 KB GR-DOS floppy as `A:`, unchanged but for `AUTOEXEC.BAT` (below). A separate HD/CF image is attached as `C:`, holding `GWBASIC.EXE`, the `.BAS` tests and `RUN.BAT`. Nothing assumes the boot floppy can start GW-BASIC by itself. How `RUN.BAT` gets started was decided in M1b: a test-only copy of the floppy whose `AUTOEXEC.BAT` sets the path and calls `C:\RUN`. The copy is made for each run and never distributed. Booting the full distribution's HD image can replace it later.
+
+`scripts/lib/GrDos.pm` makes the C: image: about 20 MB, 40 cylinders × 16 heads × 63 sectors, with one FAT16 partition, formatted by mtools, which QEMU presents with that geometry untranslated. Its boot sector's OEM name is set to `MSDOS4.0`. GR-DOS's IO.SYS, like MS-DOS 4.0's (`MSINIT.ASM`), trusts the BPB only under an MS-DOS, PC DOS or OS/2 name of version 3.1 or later. Under mtools' own name, it works out the layout for itself and finds the root directory empty.
 
 ### 8086/8088 validation
 
@@ -179,7 +185,15 @@ The milestones follow GR-DOS's M0 to M2 sequence, then add the run, package and 
 - **The OEM layer.** `src/oem/` holds our OEM modules, written from the contracts in `docs/oem-interface.md`, which were worked out from Microsoft's callers alone; TK Chia's fork was not consulted. They provide an 80×25 text screen through video memory (CGA and MDA), the BIOS keyboard, and stubs for graphics, COM, printer, sound, pen and joystick. The stubs give BASIC's own error messages.
 - **The Linux build.** `make` links `build/GWBASIC.EXE` with `wlink` (`scripts/link-gwbasic`), in the order start-up needs: `GWDATA` first, `ITSA86` and `BIBOOT` last. Linking needed one more rule, `abs-extrn`, and `wlink`'s segment packing turned off.
 - **The reference build.** `make reference` assembles all 34 modules and ours with MASM 5.10, and links `GWBASIC.EXE` with LINK 3.65, under DOSBox-X. Two clean builds are identical, objects and executable. `make check-reference` shows that MASM's and JWasm's objects link to identical executables.
-- **The smoke test.** `make smoke` (and `make smoke-reference` for LINK's executable) boots the pinned GR-DOS floppy in QEMU, types `GWBASIC`, `PRINT 2+2` and `SYSTEM`, and reads each result from the screen in video memory. `make oem-test` tests the OEM layer more widely the same way. It runs `SCROLL` against a reference copy (`tests/oem/SCROLLT.ASM`), then a program with `LIST` and `RUN`, scrolling, editing keys, `COLOR` and `SCREEN()`, Ctrl-C, the errors for what the layer lacks, and the cursor `SYSTEM` leaves. Both test the screen and keyboard routines directly; the COM1 harness above is still M1b's, for programs that run unattended.
+- **The smoke test.** `make smoke` (and `make smoke-reference` for LINK's executable) boots the pinned GR-DOS floppy in QEMU, types `GWBASIC`, `PRINT 2+2` and `SYSTEM`, and reads each result from the screen in video memory. `make oem-test` tests the OEM layer more widely the same way. It runs `SCROLL` against a reference copy (`tests/oem/SCROLLT.ASM`), then a program with `LIST` and `RUN`, scrolling, editing keys, `COLOR` and `SCREEN()`, Ctrl-C, the errors for what the layer lacks, and the cursor `SYSTEM` leaves. Both test the screen and keyboard routines directly; the COM1 harness above is M1b's, for programs that run unattended.
+
+**M1b status:** done. `make run-tests` runs the harness described above (`scripts/run-tests`). Under GR-DOS in QEMU, a test-only boot floppy runs `C:\RUN.BAT` from a hard disk image, and each test's result comes back on COM1, sent by DOS, and is compared with its golden file. `tests/bas/` holds the first three tests:
+
+- `SMOKE` is the gate: `PRINT 2+2` to a result file, then `SYSTEM` back to `RUN.BAT`.
+- `FLUSH` writes 100 lines and leaves the file open for `SYSTEM` to close.
+- `FILEIO` writes, appends and reads back a sequential file, then uses `NAME` and `KILL`.
+
+All three pass with both the Linux and the MASM/LINK executables, and CI runs them. File and device I/O needed no OEM code: Microsoft's `MSDOSU` and `GIODSK` do it through DOS's FCB calls, which GR-DOS handles.
 
 ## Decisions
 
