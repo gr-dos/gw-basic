@@ -36,6 +36,15 @@ subtest 'a fixture DOS cannot name' => sub {
   ok !$made, 'before making anything';
 };
 
+subtest 'a fixture named as a saved screen' => sub {
+  for my $f ('ONE.SCR', 'ONE.VID') {
+    my ($status, $out, $made) = run_on(%ok, "A/$f" => '', 'A-ONE.png' => '');
+    isnt $status, 0, "$f fails";
+    like $out, qr{/t/A/\Q$f\E: a fixture cannot be a saved screen}, 'says so';
+    ok !$made, 'before making anything';
+  }
+};
+
 subtest 'a golden misnamed' => sub {
   my ($status, $out, $made) = run_on(%ok, 'A.png' => '');
   isnt $status, 0, 'fails';

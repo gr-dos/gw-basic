@@ -50,7 +50,8 @@ directory is drawn as a PNG (C<check_screens> in F<scripts/lib/Snap.pm>),
 F<OUTDIR/NAME-SNAP.png>, which must match F<TESTDIR/NAME-SNAP.png> pixel
 for pixel; if not, F<OUTDIR/NAME-SNAP-diff.png> shows where. Half a pair
 fails, as does a file saved from another address, a screen without a
-golden, and a golden without a screen. To make a
+golden, and a golden without a screen. No fixture may be named F<.SCR>
+or F<.VID>, so every screen checked is one the test saved. To make a
 golden, check the PNG by eye and copy it to TESTDIR.
 
 OUTDIR gets the COM1 log
@@ -75,6 +76,7 @@ for my $n (@names) {
     my $name = basename $f;
     $name =~ /^[A-Z0-9_]{1,8}(\.[A-Z0-9_]{1,3})?\z/ && -f $f or die "$f: not an 8.3 upper-case file\n";
     $name ne "$n.BAS" or die "$f: a fixture cannot be the test program\n";
+    $name !~ /\.(SCR|VID)\z/ or die "$f: a fixture cannot be a saved screen\n";
     push $fixtures{$n}->@*, [ $name, $f ];
   }
 }
