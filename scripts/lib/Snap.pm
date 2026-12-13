@@ -5,28 +5,40 @@ use warnings;
 use Compress::Zlib qw( compress uncompress );
 use Exporter qw( import );
 
-our @EXPORT_OK = qw( bsave_data render png_write png_read compare diff_image screen_text );
+our @EXPORT_OK = qw( bsave_data check_screens render png_write png_read compare diff_image screen_text );
 
 # ABSTRACT: Screens saved by a test: CGA video memory to a picture, and PNG
 
 =head1 SYNOPSIS
 
- my $scr = bsave_data(slurp('BOXES.SCR'));    # B800:0000, 16 KB
- my $vid = bsave_data(slurp('BOXES.VID'));    # 0040:0049, 30 bytes
+ my $scr = bsave_data(slurp('BOXES.SCR'), 0xB800, 0, 0x4000);
+ my $vid = bsave_data(slurp('BOXES.VID'), 0x40, 0x49, 30);
  my $img = render($scr, $vid);                # { w, h, rgb }
  png_write('BOXES.png', $img);
  my $want = png_read('tests/bas/LINES-BOXES.png');
  my $diff = compare($want, $img);             # undef if the same
+
+ my @why = check_screens('LINES', { 'BOXES.SCR' => ..., 'BOXES.VID' => ... },
+   { BOXES => 'tests/bas/LINES-BOXES.png' }, $outdir);
 
 =head1 DESCRIPTION
 
 A graphics test saves the screen with C<BSAVE>: video memory from
 B800:0000, 16384 bytes (F<NAME.SCR>), and the BIOS's video state from
 0040:0049, 30 bytes (F<NAME.VID>), which holds the mode (0040:0049) and the
-CGA colour select register as last set (0040:0066). C<bsave_data> returns
-a C<BSAVE> file's data: after its 7-byte header (FDh, segment, offset,
-length), as long as the header says; GW-BASIC pads the file to whole
-records.
+CGA colour select register as last set (0040:0066). C<bsave_data($file,
+$seg, $off, $len)> returns a C<BSAVE> file's data, after its 7-byte header
+(FDh, segment, offset, length); it dies unless the header names that
+segment, offset and length, so that a screen saved from anywhere else
+cannot pass. GW-BASIC pads the file to whole records.
+
+C<check_screens($name, $files, $golden, $outdir)> checks the screens test
+NAME saved: C<$files> holds the files left in its directory (DOS name to
+contents), C<$golden> its goldens (SNAP to path). Each SNAP needs both
+F<SNAP.SCR> and F<SNAP.VID>, each from its own address. It is drawn as
+F<OUTDIR/NAME-SNAP.png>, and must match its golden; if not,
+F<OUTDIR/NAME-SNAP-diff.png> shows where. A golden needs its screen. It
+returns why the screens fail, as a list, empty if they pass.
 
 C<render> draws the screen in modes 4 and 5 (320x200, 4 colours) and 6
 (640x200, 2), as a CGA shows it, 640x400: each pixel two rows high, and in
@@ -57,11 +69,38 @@ my @RGBI = map { pack 'C3', map { hex } /(..)(..)(..)/ }
   qw( 000000 0000AA 00AA00 00AAAA AA0000 AA00AA AA5500 AAAAAA
       555555 5555FF 55FF55 55FFFF FF5555 FF55FF FFFF55 FFFFFF );
 
-sub bsave_data ($file) {
+sub bsave_data ($file, $seg, $off, $len) {
   die "not a BSAVE file\n" unless length $file >= 7 && ord $file == 0xFD;
-  my $len = unpack 'x5 v', $file;
+  my ($s, $o, $l) = unpack 'x v v v', $file;
+  die sprintf "BSAVE of %04X:%04X, %d bytes, not %04X:%04X, %d bytes\n", $s, $o, $l, $seg, $off, $len
+    unless $s == $seg && $o == $off && $l == $len;
   die "BSAVE file: short\n" if length $file < 7 + $len;
   return substr $file, 7, $len;
+}
+
+sub check_screens ($n, $files, $golden, $out) {
+  my %snap;
+  for(keys %$files) { $snap{$1}{$2} = 1 if /^([A-Z0-9_]+)\.(SCR|VID)\z/ }
+  my @why;
+  for my $s (sort keys %snap) {
+    my @miss = grep { !$snap{$s}{$_} } qw( SCR VID );
+    if(@miss) {
+      push @why, "$n: saved $s." . ($miss[0] eq 'SCR' ? 'VID' : 'SCR') . " without $s.$miss[0]";
+      next;
+    }
+    my $img = eval {
+      render(bsave_data($files->{"$s.SCR"}, 0xB800, 0, 0x4000), bsave_data($files->{"$s.VID"}, 0x40, 0x49, 30));
+    } // do { push @why, "$n: screen $s: $@" =~ s/\n\z//r; next };
+    my $png = "$out/$n-$s.png";
+    png_write($png, $img);
+    my $gold = $golden->{$s} // do { push @why, "$n: screen $s has no golden $n-$s.png (see $png)"; next };
+    my $want = png_read($gold);
+    my $diff = compare($want, $img) // next;
+    png_write("$out/$n-$s-diff.png", diff_image($want, $img)) if $want->{w} == $img->{w} && $want->{h} == $img->{h};
+    push @why, "$n: screen $s differs from $n-$s.png: $diff (see $png and $n-$s-diff.png)";
+  }
+  push @why, map { "$n: saved no screen $_ for its golden $n-$_.png" } grep { !$snap{$_} } sort keys %$golden;
+  return @why;
 }
 
 sub render ($scr, $vid) {

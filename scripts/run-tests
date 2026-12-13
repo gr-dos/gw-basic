@@ -9,7 +9,7 @@ use DosVM;
 use GrDos qw( test_floppy hd_image hd_files save_screen @HD_CHS );
 use Harness qw( run_bat run_id watch );
 use OutDir qw( reset_outdir );
-use Snap qw( bsave_data render png_write png_read compare diff_image );
+use Snap qw( check_screens );
 
 # ABSTRACT: Run .BAS tests under GR-DOS in QEMU; results come back on COM1
 
@@ -45,11 +45,12 @@ video memory and then the BIOS's video state:
  DEF SEG=&HB800: BSAVE "SNAP.SCR",0,&H4000
  DEF SEG=&H40: BSAVE "SNAP.VID",&H49,30
 
-After the run each F<SNAP.SCR> in the test's directory, with its
-F<SNAP.VID>, is drawn as a PNG (C<render> in F<scripts/lib/Snap.pm>),
+After the run each F<SNAP.SCR> and F<SNAP.VID> pair in the test's
+directory is drawn as a PNG (C<check_screens> in F<scripts/lib/Snap.pm>),
 F<OUTDIR/NAME-SNAP.png>, which must match F<TESTDIR/NAME-SNAP.png> pixel
-for pixel; if not, F<OUTDIR/NAME-SNAP-diff.png> shows where. A screen
-without a golden fails, and so does a golden without a screen. To make a
+for pixel; if not, F<OUTDIR/NAME-SNAP-diff.png> shows where. Half a pair
+fails, as does a file saved from another address, a screen without a
+golden, and a golden without a screen. To make a
 golden, check the PNG by eye and copy it to TESTDIR.
 
 OUTDIR gets the COM1 log
@@ -150,22 +151,7 @@ for my $n (@names) {
 # Check test N's saved screens against its goldens; why not, if they fail.
 sub screens ($n) {
   my $files = eval { hd_files("$out/c.img", "T/$n") } // return "$n: could not read its files back: $@";
-  my %snap = map { /^([A-Z0-9_]+)\.SCR\z/ ? ($1 => 1) : () } keys %$files;
-  my @why;
-  for my $s (sort keys %snap) {
-    my $png = "$out/$n-$s.png";
-    my $img = eval {
-      render(bsave_data($files->{"$s.SCR"}), bsave_data($files->{"$s.VID"} // die "no $s.VID\n"));
-    } // do { push @why, "$n: screen $s: $@" =~ s/\n\z//r; next };
-    png_write($png, $img);
-    my $gold = $golden{$n}{$s} // do { push @why, "$n: screen $s has no golden $n-$s.png (see $png)"; next };
-    my $want = png_read($gold);
-    my $diff = compare($want, $img) // next;
-    png_write("$out/$n-$s-diff.png", diff_image($want, $img)) if $want->{w} == $img->{w} && $want->{h} == $img->{h};
-    push @why, "$n: screen $s differs from $n-$s.png: $diff (see $png and $n-$s-diff.png)";
-  }
-  push @why, map { "$n: saved no screen $_ for its golden $n-$_.png" } grep { !$snap{$_} } sort keys(($golden{$n} // {})->%*);
-  return @why;
+  return check_screens($n, $files, $golden{$n} // {}, $out);
 }
 if(@fail || $w->{stopped}) {
   say "FAIL $_" for @fail;

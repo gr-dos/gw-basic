@@ -5,7 +5,7 @@ use FindBin;
 use lib "$FindBin::Bin/../scripts/lib";
 use File::Temp qw( tempdir );
 use Compress::Zlib qw( compress );
-use Snap qw( bsave_data render png_write png_read compare diff_image screen_text );
+use Snap qw( bsave_data check_screens render png_write png_read compare diff_image screen_text );
 
 # scripts/lib/Snap.pm: a screen a test saved, drawn as scripts/run-tests
 # compares it with its golden.
@@ -32,9 +32,37 @@ sub scr (%rows) {
 sub px ($img, $x, $y) { unpack 'H6', substr $img->{rgb}, ($y * $img->{w} + $x) * 3, 3 }
 
 subtest 'BSAVE data' => sub {
-  is bsave_data(bsave(0xB800, 0, 'abc')), 'abc', 'as long as the header says';
-  ok !eval { bsave_data('abc'); 1 }, 'not a BSAVE file';
-  ok !eval { bsave_data(pack('C v v v', 0xFD, 0, 0, 10) . 'abc'); 1 }, 'short';
+  is bsave_data(bsave(0xB800, 0, 'abc'), 0xB800, 0, 3), 'abc', 'as long as the header says';
+  ok !eval { bsave_data('abc', 0, 0, 3); 1 }, 'not a BSAVE file';
+  ok !eval { bsave_data(pack('C v v v', 0xFD, 0, 0, 10) . 'abc', 0, 0, 10); 1 }, 'short';
+  for([ 0xB000, 0, 3, 'segment' ], [ 0xB800, 1, 3, 'offset' ], [ 0xB800, 0, 2, 'length' ]) {
+    my ($seg, $off, $len, $what) = @$_;
+    ok !eval { bsave_data(bsave($seg, $off, 'abc' x 2), 0xB800, 0, 3); 1 }, "another $what";
+    like $@, qr/BSAVE of \w{4}:\w{4}, \d+ bytes, not B800:0000, 3 bytes/, 'says so';
+  }
+};
+
+subtest 'check_screens' => sub {
+  my $scr = bsave(0xB800, 0, scr(0 => "\x1B"));
+  my $vid = bsave(0x40, 0x49, vid(4, 0x30));
+  my $out = tempdir(CLEANUP => 1);
+  my %one = ('ONE.SCR' => $scr, 'ONE.VID' => $vid, 'T.BAS' => '', 'RESULT.TXT' => '');
+  my @why = check_screens('T', \%one, {}, $out);
+  is_deeply \@why, ["T: screen ONE has no golden T-ONE.png (see $out/T-ONE.png)"], 'no golden';
+  ok -s "$out/T-ONE.png", 'the picture is written';
+  png_write("$dir/T-ONE.png", png_read("$out/T-ONE.png"));
+  is_deeply [ check_screens('T', \%one, { ONE => "$dir/T-ONE.png" }, $out) ], [], 'the golden matches';
+  is_deeply [ check_screens('T', {}, { ONE => "$dir/T-ONE.png" }, $out) ],
+    ['T: saved no screen ONE for its golden T-ONE.png'], 'a golden without its screen';
+  is_deeply [ check_screens('T', { 'ONE.VID' => $vid }, {}, $out) ], ['T: saved ONE.VID without ONE.SCR'], 'no .SCR';
+  is_deeply [ check_screens('T', { 'ONE.SCR' => $scr }, {}, $out) ], ['T: saved ONE.SCR without ONE.VID'], 'no .VID';
+  my %wrong = (%one, 'ONE.SCR' => bsave(0xB000, 0, scr()));
+  like join('', check_screens('T', \%wrong, { ONE => "$dir/T-ONE.png" }, $out)),
+    qr/^T: screen ONE: BSAVE of B000:0000, 16384 bytes, not B800:0000/, 'saved from elsewhere';
+  my %other = (%one, 'ONE.SCR' => bsave(0xB800, 0, scr(0 => "\x1F")));
+  my ($why) = check_screens('T', \%other, { ONE => "$dir/T-ONE.png" }, $out);
+  like $why, qr/^T: screen ONE differs from T-ONE\.png: 4 pixels differ, in \(4,0\)-\(5,1\)/, 'a screen that differs';
+  ok -s "$out/T-ONE-diff.png", 'and where';
 };
 
 subtest '320x200' => sub {
