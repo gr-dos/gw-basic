@@ -7,7 +7,7 @@ use File::Spec;
 use DosVM;
 use Exporter qw( import );
 
-our @EXPORT_OK = qw( boot_grdos save_screen grdos_image test_floppy hd_image mbr @HD_CHS );
+our @EXPORT_OK = qw( boot_grdos save_screen grdos_image test_floppy hd_image mbr bpb @HD_CHS );
 
 # ABSTRACT: Boot GR-DOS in QEMU, with files on drive B: or C:
 
@@ -35,13 +35,18 @@ F<AUTOEXEC.BAT> sets the path to A:\ and then runs COMMAND, a DOS command
 line. It returns PATH.
 
 C<hd_image> makes a hard disk image at PATH, of geometry C<@HD_CHS>
-(about 20 MB), with one FAT16 partition holding FILES, each a DOS name
-and a local file. C<mbr> is its master boot record; the partition takes
-the whole disk from the second track. mformat formats it, then the boot
-sector's OEM name is made C<MSDOS4.0>: GR-DOS's IO.SYS, like MS-DOS 4.0's,
-trusts the boot sector's BPB only under an MS-DOS, PC DOS or OS/2 name of
-version 3.1 or later, and otherwise works the layout out for itself and
-looks for the root directory in the wrong place (F<MSINIT.ASM>).
+(about 20 MB), with one FAT16 partition holding FILES. Each is
+C<[DOSNAME =E<gt> LOCAL]>, or C<[DOSNAME =E<gt> LOCAL, readonly =E<gt> 1]>;
+DOSNAME may name directories, C<T/SMOKE/SMOKE.BAS>, which are made.
+C<mbr> is its master boot record; the partition takes the whole disk
+from the second track. mformat formats it, then the boot sector's OEM
+name is made C<MSDOS4.0>: GR-DOS's IO.SYS, like MS-DOS 4.0's, trusts the
+boot sector's BPB only under an MS-DOS, PC DOS or OS/2 name of version
+3.1 or later, and otherwise works the layout out for itself and looks
+for the root directory in the wrong place (F<MSINIT.ASM>). It dies
+unless the BPB's total and hidden sectors (C<bpb>) are the partition's:
+given the disk's geometry and the hidden sectors, mformat sizes the file
+system to the partition, not the disk.
 
 Needs C<qemu-system-i386> and mtools.
 
@@ -96,8 +101,31 @@ sub hd_image ($path, @files) {
   sysseek $fh, $s * 512 + 3, 0 or die;
   syswrite $fh, 'MSDOS4.0' or die "$path: $!\n";
   close $fh or die "$path: $!\n";
-  must('mcopy', '-i', $part, $_->[1], "::$_->[0]") for @files;
+  my $b = bpb($path);
+  my (undef, undef, undef, undef, undef, undef, undef, undef, $start, $size) = unpack 'C8 V V', substr mbr(), 446, 16;
+  die "$path: the boot sector says $b->{sectors} sectors from $b->{hidden}, the partition $size from $start\n"
+    unless $b->{sectors} == $size && $b->{hidden} == $start;
+  my %dir;
+  for my $f (@files) {
+    my ($name, $local, %opt) = @$f;
+    my @parts = split m{/}, $name;
+    for my $i (0 .. $#parts - 1) {
+      my $d = join '/', @parts[0 .. $i];
+      must('mmd', '-i', $part, "::$d") unless $dir{$d}++;
+    }
+    must('mcopy', '-i', $part, $local, "::$name");
+    must('mattrib', '-i', $part, '+r', "::$name") if $opt{readonly};
+  }
   return $path;
+}
+
+# The C: image's partition's boot sector: its BPB's total and hidden sectors.
+sub bpb ($path) {
+  open my $fh, '<:raw', $path or die "$path: $!\n";
+  sysseek $fh, $HD_CHS[2] * 512, 0 or die;
+  sysread($fh, my $boot, 512) == 512 or die "$path: short read\n";
+  my ($oem, $small, $hidden, $large) = unpack 'x3 a8 x8 v x7 V V', $boot;
+  return { oem => $oem, sectors => $small || $large, hidden => $hidden };
 }
 
 sub _spew ($path, $data) {

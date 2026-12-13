@@ -3,10 +3,11 @@ use warnings;
 use Test::More;
 use FindBin;
 use lib "$FindBin::Bin/../scripts/lib";
-use GrDos qw( mbr @HD_CHS );
+use File::Temp qw( tempdir );
+use GrDos qw( mbr bpb hd_image @HD_CHS );
 
-# scripts/lib/GrDos.pm's master boot record for the C: image. Making the
-# image needs mtools; scripts/run-tests boots it.
+# scripts/lib/GrDos.pm's master boot record for the C: image, and the
+# image (with mtools); scripts/run-tests boots it.
 
 subtest 'master boot record' => sub {
   my $m = mbr();
@@ -19,6 +20,22 @@ subtest 'master boot record' => sub {
   is_deeply [ $c1 | ($s1 & 0xC0) << 2, $h1, $s1 & 0x3F ], [ $c - 1, $h - 1, $s ], 'ends at the last sector';
   is_deeply [ $lba, $n ], [ $s, $c * $h * $s - $s ], 'LBA start and size';
   is substr($m, 462, 48), "\0" x 48, 'no other partition';
+};
+
+subtest 'C: image' => sub {
+  plan skip_all => 'needs mtools' unless grep { -x "$_/mformat" } split /:/, $ENV{PATH};
+  my $dir = tempdir(CLEANUP => 1);
+  open my $fh, '>', "$dir/x" or die; print $fh "x\r\n"; close $fh;
+  my $img = hd_image("$dir/c.img", [ 'A.TXT' => "$dir/x" ], [ 'T/B/B.TXT' => "$dir/x", readonly => 1 ]);
+  my ($c, $h, $s) = @HD_CHS;
+  is -s $img, $c * $h * $s * 512, 'the whole disk';
+  my $b = bpb($img);
+  is $b->{oem}, 'MSDOS4.0', 'an OEM name IO.SYS trusts';
+  is_deeply [ $b->{hidden}, $b->{sectors} ], [ $s, $c * $h * $s - $s ], 'the BPB is the partition';
+  my $part = "$img\@\@" . $s * 512;
+  like scalar(qx{mdir -b -i $part ::T/B}), qr{^::/T/B/B\.TXT$}m, 'in a directory';
+  like scalar(qx{mattrib -i $part ::T/B/B.TXT}), qr/^[^:]*R/, 'read-only';
+  unlike scalar(qx{mattrib -i $part ::A.TXT}), qr/^[^:]*R/, 'others are not';
 };
 
 done_testing;
