@@ -15,9 +15,11 @@
 #
 # Local only, never in CI (needs dosbox-x; see scripts/reference-build):
 #
-#   make reference       assemble every module with MASM 5.10 under DOSBox-X
+#   make reference       assemble every module with MASM 5.10 and link
+#                        build/masm/GWBASIC.EXE with LINK 3.65, under DOSBox-X
 #   make check-reference check that MASM's and JWasm's objects link to
 #                        identical executables
+#   make smoke-reference run the smoke test on build/masm/GWBASIC.EXE
 
 SRC      := build/src
 OBJ      := build/analysis
@@ -28,7 +30,8 @@ TOOLS    := build/tools.env
 JWFLAGS  := -q -Zm -Zj -fpc
 
 .PHONY: all prepare analysis symbols gwbasic smoke check test check-upstream \
-        check-prepare check-symbols golden reference check-reference clean FORCE
+        check-prepare check-symbols golden reference check-reference \
+        smoke-reference clean FORCE
 
 # A recipe that fails or is interrupted must not leave a target that looks current.
 .DELETE_ON_ERROR:
@@ -117,16 +120,22 @@ check-symbols: $(OBJ)/.stamp $(TOOLS)
 	@echo "docs/symbols.md is current and matches the trial link ($$(wc -l < build/link-undefined.txt) symbols)"
 
 # Not a file target: the manifest's timestamp proves nothing. --check
-# verifies the inputs and every object against it; if that fails, saying
-# why, the build is run again.
+# verifies the inputs and every output against it; if that fails, saying
+# why, the build is run again. Also writes $(MASM)/GWBASIC.EXE, linked by
+# Microsoft's LINK.
 reference: $(SRC)/PREPARE.LOG
-	scripts/reference-build --check $(SRC) $(MASM) || scripts/reference-build $(SRC) $(MASM)
+	scripts/reference-build --check $(SRC) src/oem $(MASM) \
+	  || scripts/reference-build $(SRC) src/oem $(MASM)
 
 # Until the OEM layer exists, the 63 missing routines are stand-ins
 # (scripts/link-compare); then this compares the real GWBASIC.EXE.
 check-reference: reference $(OBJ)/.stamp $(TOOLS)
 	. ./$(TOOLS) && scripts/link-compare docs/symbols.md $(SRC) $(MASM)/OBJ $(OBJ) build/link-compare
 
+smoke-reference: reference
+	scripts/smoke-test $(MASM)/GWBASIC.EXE build/smoke-masm
+
 clean:
 	rm -rf $(SRC) $(OBJ) $(OEMOBJ) $(MASM) $(TOOLS) build/symbols.md build/*-undefined.txt \
-	  build/prepared.sha256 build/link-compare $(EXE) build/GWBASIC.MAP build/smoke
+	  build/prepared.sha256 build/link-compare $(EXE) build/GWBASIC.MAP build/smoke \
+	  build/smoke-masm
