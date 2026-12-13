@@ -205,7 +205,13 @@ The milestones follow GR-DOS's M0 to M2 sequence, then add the run, package and 
 
 All pass with both the Linux and the MASM/LINK executables, and CI runs them and `make harness-test`. File and device I/O needed no OEM code: Microsoft's `MSDOSU` and `GIODSK` do it through DOS's FCB calls, which GR-DOS handles.
 
-**M1c status:** done. `src/oem/OEMGRP.ASM` implements the graphics routines for the CGA's 320×200 and 640×200 modes, and draws text there. `OEMSCN` switches modes for `SCREEN` and sets the palette for `COLOR`, as on the IBM PC (`docs/oem-interface.md`, "This build"). The harness compares saved screens with golden pictures ("Screens", above). There is no IBM PC to take reference screenshots from, so each golden was checked by eye when it was made. Each test also checks points and characters with `POINT` and `SCREEN()` in its result. `tests/bas/` gained the graphics corpus:
+**M1c status:** done. `src/oem/OEMGRP.ASM` implements the graphics routines for the CGA's 320×200 and 640×200 modes, and draws text there. `OEMSCN` switches modes for `SCREEN` and sets the palette for `COLOR`, as on the IBM PC (`docs/oem-interface.md`, "This build"). The harness compares saved screens with golden pictures ("Screens", above). There is no IBM PC to take reference screenshots from, so the goldens are pictures of what this build drew, checked by eye when they were made. They catch any later change, but a bug they were made with would pass, and so would one shared by both halves of a round trip, `GET` and `PUT`, say, or `PSET` and `POINT`. The evidence that the drawing is right comes from checks worked out without the implementation:
+
+- `GCALC` compares against values calculated by hand from the CGA's layout: video memory bytes after `PSET`, `GET`'s arrays byte by byte with their padding, every `PUT` action on every pair of colours, pixel counts after `PAINT` and `LINE`, and `CIRCLE`'s extremes and symmetry. The working is in its comments.
+- `tests/oem/GRPT.ASM`, run by `make oem-test`, checks `SCROLL` in both graphics modes against a reference copy made with its own arithmetic for the two banks of rows, as `SCROLLT` does for text, and the cursor and reading characters back.
+- Each corpus test also checks chosen points and characters with `POINT` and `SCREEN()` in its result, each value checked against the program when it was written.
+
+`tests/bas/` gained the graphics corpus:
 
 - `GPOINT`: `PSET`, `PRESET` and `POINT`, colours, corners, points off the screen, and the errors for colours a mode lacks.
 - `GLINE`: `LINE`, boxes, filled boxes, `LINE -(x,y)`, and a line off the screen.
@@ -214,7 +220,8 @@ All pass with both the Linux and the MASM/LINK executables, and CI runs them and
 - `GDRAW`: `DRAW`'s moves, `B` and `N`, `A`, `S`, `C`, `X` and `=`.
 - `GGETPUT`: `GET` and `PUT` with each action, at places off a byte boundary, and a `PUT` that does not fit.
 - `GCOLOR`: the background and palettes, `SCREEN 1,1` without colour burst, and `COLOR` refused in `SCREEN 2`.
-- `GTEXT`: text in 40 and 80 columns, `SCREEN()`, scrolling, `CLS`, the key line, `WIDTH`, and `SCREEN` statements refused.
+- `GTEXT`: text in 40 and 80 columns, `SCREEN()` on normal and reversed text, scrolling, `CLS`, the key line, `WIDTH`, and `SCREEN` statements refused.
+- `GCALC`: the hand-worked checks above.
 
 One behaviour in the corpus differs from later GW-BASIC, and it is this source's own: a line off the screen has each end moved onto it separately, and so changes slope (GENGRP.ASM, `DOGRPH`).
 
