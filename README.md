@@ -5,13 +5,15 @@ for 8086/8088 DOS and packaged for the full GR-DOS distribution
 ([gr-dos/gr-dos](https://github.com/gr-dos/gr-dos)). Tracked in
 [#1](https://github.com/gr-dos/gw-basic/issues/1).
 
-**Status:** milestone M0. The upstream source is vendored and analysed. It
-does not produce a `GWBASIC.EXE` yet: the machine-specific OEM layer it needs
-([63 routines](docs/symbols.md)) is milestone M1.
+**Status:** milestone M1a. `make` builds a `GWBASIC.EXE` that starts under
+GR-DOS, shows `Ok` and runs `PRINT 2+2`. Its machine-specific OEM layer
+([63 routines](docs/symbols.md), in `src/oem/`) has an 80×25 text screen and
+the keyboard; graphics, sound, serial ports and printers are stubs so far.
 
 - [docs/DESIGN.md](docs/DESIGN.md): goals, build architecture, milestones
 - [docs/provenance.md](docs/provenance.md): where the source and tools come from, and what was changed to assemble it
 - [docs/symbols.md](docs/symbols.md): the routines the OEM layer must supply
+- [docs/oem-interface.md](docs/oem-interface.md): what each of those routines must do
 
 ## Building
 
@@ -20,17 +22,23 @@ Open Watcom are fetched and built into `build/tools` at the versions GR-DOS
 pins.
 
 ```sh
-make          # prepare build/src, assemble all 34 modules, write docs/symbols.md
+make          # prepare build/src, assemble all 34 modules and src/oem,
+              # write docs/symbols.md, link build/GWBASIC.EXE
 make check    # tests pass; upstream/ is unmodified; build/src matches t/golden/;
               # docs/symbols.md is current and agrees with a trial link
+make smoke    # boot GR-DOS in QEMU, start GWBASIC.EXE, run PRINT 2+2
 ```
 
-The reference build runs MASM 5.10 from MS-DOS 4.00 under DOSBox-X. It needs
-`dosbox-x` and runs locally only, never in CI:
+`make smoke` also needs `qemu-system-i386` and mtools. It downloads GR-DOS's
+360 KB boot floppy from the pinned release.
+
+The reference build runs MASM 5.10 and LINK 3.65 from MS-DOS 4.00 under
+DOSBox-X. It needs `dosbox-x` and runs locally only, never in CI:
 
 ```sh
-make reference          # assemble every module with MASM 5.10
+make reference          # assemble every module with MASM, link with LINK
 make check-reference    # MASM's and JWasm's objects link to identical executables
+make smoke-reference    # the smoke test, on LINK's GWBASIC.EXE
 ```
 
 ## License
