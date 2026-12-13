@@ -1,0 +1,75 @@
+#!/usr/bin/env perl
+
+use 5.042;
+use warnings;
+
+# ABSTRACT: Link every object with wlink and list the undefined references
+
+=head1 SYNOPSIS
+
+ . build/tools.env && scripts/trial-link OBJDIR > build/link-undefined.txt
+
+=head1 DESCRIPTION
+
+Links every C<.OBJ> in OBJDIR into a DOS executable with C<$WATCOM/binl64/wlink>,
+which must fail only because the OEM layer is missing. Prints the
+undefined symbols, sorted, one per line. The linker's full output is kept in
+C<OBJDIR/trial.out>.
+
+Fails unless every line of the linker's output is one of the expected
+diagnostics: C<E2028> (undefined reference), its C<file ...: undefined
+symbol> detail line, and C<W1014> (no stack segment, as the objects define
+none). Every symbol in a detail line must also have an C<E2028> line (wlink
+does not print a detail line for every symbol), and the exit status must be 1 if there are any and 0 if there are none. Any
+other error, such as a segment overflow, fails the check.
+
+=cut
+
+# Parse wlink's output and exit status; return the sorted undefined
+# symbols, or die naming what was unexpected.
+sub parse_link ($status, $output) {
+  my (%e2028, %detail, @bad);
+  for my $line (split /\r?\n/, $output) {
+    if($line =~ /^Error! E2028: (\S+) is an undefined reference$/) { $e2028{$1} = 1 }
+    elsif($line =~ /^file \S+: undefined symbol (\S+)$/)           { $detail{$1} = 1 }
+    elsif($line =~ /^Warning! W1014: stack segment not found$/ || $line =~ /^\s*$/) { }
+    else { push @bad, $line }
+  }
+  die "unexpected linker output:\n" . join('', map { "  $_\n" } @bad) if @bad;
+
+  my @undef = sort keys %e2028;
+  my @stray = grep { !$e2028{$_} } sort keys %detail;
+  die "'undefined symbol' lines without an E2028 error: @stray\n" if @stray;
+
+  die "linker killed by signal " . ($status & 127) . "\n" if $status & 127;
+  my $code = $status >> 8;
+  my $want = @undef ? 1 : 0;
+  die "linker exited with status $code, expected $want\n" unless $code == $want;
+  return @undef;
+}
+
+sub main ($objdir = undef) {
+  die "usage: $0 OBJDIR\n" unless defined $objdir;
+  my $watcom = $ENV{WATCOM} // die "$0: WATCOM is not set (source build/tools.env)\n";
+  opendir my $dh, $objdir or die "$objdir: $!\n";
+  my @objs = sort grep { /\.OBJ\z/i } readdir $dh;
+  die "$objdir: no objects\n" unless @objs;
+
+  open my $lnk, '>', "$objdir/trial.lnk" or die "$objdir/trial.lnk: $!\n";
+  print $lnk "format dos\nname TRIAL.EXE\noption quiet, dosseg\n", map { "file $_\n" } @objs
+    or die "$objdir/trial.lnk: $!\n";
+  close $lnk or die "$objdir/trial.lnk: $!\n";
+
+  my $output = qx{cd '$objdir' && '$watcom/binl64/wlink' \@trial.lnk 2>&1};
+  my $status = $?;
+  die "cannot run wlink: $!\n" if $status == -1;
+  open my $out, '>', "$objdir/trial.out" or die "$objdir/trial.out: $!\n";
+  print $out $output or die "$objdir/trial.out: $!\n";
+  close $out or die "$objdir/trial.out: $!\n";
+
+  say for parse_link($status, $output);
+}
+
+main(@ARGV) unless caller;
+
+1;

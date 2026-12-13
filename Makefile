@@ -1,0 +1,88 @@
+# GW-BASIC for GR-DOS (docs/DESIGN.md).
+#
+# Needs Perl 5.42 as `perl` on PATH, plus a C compiler, make, git, curl and
+# xz to fetch and build GR-DOS's pinned JWasm and Open Watcom into
+# build/tools.
+#
+#   make                 prepare the tree, assemble every module, write docs/symbols.md
+#   make check           run the tests in t/; check upstream/, that the prepared
+#                        tree matches t/golden/, and that docs/symbols.md is
+#                        current and agrees with a trial link
+#   make golden          rewrite t/golden/ after a deliberate change to prepare-tree
+
+SRC      := build/src
+OBJ      := build/analysis
+TOOLS    := build/tools.env
+JWFLAGS  := -q -Zm -Zj -fpc
+
+.PHONY: all prepare analysis symbols check test check-upstream check-prepare \
+        check-symbols golden clean FORCE
+
+# A recipe that fails or is interrupted must not leave a target that looks current.
+.DELETE_ON_ERROR:
+
+all: symbols
+
+# Refreshed on every run: scripts/tools-env refetches missing tools and
+# rewrites the file only when the tool paths change.
+$(TOOLS): FORCE
+	scripts/tools-env $@
+
+prepare: $(SRC)/PREPARE.LOG
+
+$(SRC)/PREPARE.LOG: scripts/prepare-tree $(wildcard upstream/*)
+	scripts/prepare-tree $(SRC)
+
+# Assemble every module of the prepared tree. Not a build of GWBASIC.EXE:
+# the OEM layer does not exist yet, so the objects are only analysed.
+analysis: $(OBJ)/.stamp
+
+$(OBJ)/.stamp: $(SRC)/PREPARE.LOG $(TOOLS)
+	rm -rf $(OBJ)
+	mkdir -p $(OBJ)
+	. ./$(TOOLS) && cd $(SRC) && for f in *.ASM; do \
+	  "$$JWASM" $(JWFLAGS) -Fo$(CURDIR)/$(OBJ)/$${f%.ASM}.OBJ $$f || exit 1; \
+	done
+	touch $@
+
+symbols: docs/symbols.md
+
+docs/symbols.md: $(OBJ)/.stamp scripts/symbol-report
+	scripts/symbol-report $(SRC) $(OBJ) > $@.tmp
+	mv $@.tmp $@
+
+check: test check-upstream check-prepare check-symbols
+
+test:
+	prove t
+
+check-upstream:
+	scripts/check-upstream
+
+# The prepared tree must match t/golden/: PREPARE.LOG lists every rewrite and
+# SHA256SUMS covers every prepared file, so a change to the transformation
+# shows up in review. After a deliberate change, `make golden` rewrites them.
+prepared-sums = cd $(SRC) && ls | grep -v '\.err$$' | LC_ALL=C sort | xargs sha256sum
+
+check-prepare: $(SRC)/PREPARE.LOG
+	diff -u t/golden/PREPARE.LOG $(SRC)/PREPARE.LOG
+	$(prepared-sums) > $(CURDIR)/build/prepared.sha256
+	diff -u t/golden/SHA256SUMS build/prepared.sha256
+
+golden: $(SRC)/PREPARE.LOG
+	mkdir -p t/golden
+	cp $(SRC)/PREPARE.LOG t/golden/PREPARE.LOG
+	$(prepared-sums) > $(CURDIR)/t/golden/SHA256SUMS
+
+# docs/symbols.md must be what the current tree produces, and must list
+# exactly the symbols wlink reports as undefined when it links every module.
+check-symbols: $(OBJ)/.stamp $(TOOLS)
+	scripts/symbol-report $(SRC) $(OBJ) > build/symbols.md
+	diff -u docs/symbols.md build/symbols.md
+	. ./$(TOOLS) && scripts/trial-link $(OBJ) > build/link-undefined.txt
+	sed -n 's/^| `\([^`]*\)` |.*/\1/p' docs/symbols.md | sort -u > build/report-undefined.txt
+	diff -u build/report-undefined.txt build/link-undefined.txt
+	@echo "docs/symbols.md is current and matches the trial link ($$(wc -l < build/link-undefined.txt) symbols)"
+
+clean:
+	rm -rf $(SRC) $(OBJ) $(TOOLS) build/symbols.md build/*-undefined.txt build/prepared.sha256

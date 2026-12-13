@@ -1,0 +1,72 @@
+use 5.042;
+use warnings;
+use Test::More;
+use File::Copy qw( copy );
+use File::Temp qw( tempdir );
+use FindBin;
+
+# scripts/tools-env in a fake checkout whose fetch scripts print the paths
+# of stub tools, so a tool can be replaced at the same path.
+my $co = tempdir(CLEANUP => 1);
+mkdir $_ for "$co/scripts", "$co/tools", "$co/tools/watcom", "$co/tools/watcom/binl64";
+copy("$FindBin::Bin/../scripts/tools-env", "$co/scripts/tools-env") or die $!;
+chmod 0755, "$co/scripts/tools-env" or die $!;
+
+sub script ($path, $text) {
+  open my $fh, '>', $path or die "$path: $!";
+  print $fh "#!/bin/sh\n$text";
+  close $fh or die;
+  chmod 0755, $path or die;
+}
+
+my $jwasm = "$co/tools/jwasm";
+my $wlink = "$co/tools/watcom/binl64/wlink";
+script("$co/scripts/fetch-jwasm",  "echo $jwasm\n");
+script("$co/scripts/fetch-watcom", "echo $co/tools/watcom\n");
+script($jwasm, "echo 'JWasm v2.20'\n");
+script($wlink, "echo 'Open Watcom Linker Version 2.0'\n");
+
+my $env = "$co/build/tools.env";
+
+sub run () { system("$co/scripts/tools-env", $env) == 0 or die "tools-env failed: $?" }
+
+sub env_file () {
+  open my $fh, '<', $env or die "$env: $!";
+  local $/;
+  return scalar <$fh>;
+}
+
+run();
+my $first = env_file();
+like $first, qr/^JWASM=\Q$jwasm\E$/m,           'JWASM';
+like $first, qr/^WATCOM=\Q$co\E\/tools\/watcom$/m, 'WATCOM';
+like $first, qr/^JWASM_SHA256=[0-9a-f]{64}$/m,   'JWASM_SHA256';
+like $first, qr/^WLINK_SHA256=[0-9a-f]{64}$/m,   'WLINK_SHA256';
+
+# Unchanged tools: the file is left alone (same inode, so the same mtime).
+my $inode = (stat $env)[1];
+run();
+is env_file(), $first, 'unchanged tools: same contents';
+is +(stat $env)[1], $inode, 'unchanged tools: file not replaced';
+
+# A different assembler at the same path changes the file.
+script($jwasm, "echo 'JWasm v2.20'\n# rebuilt with another patch set\n");
+run();
+my $second = env_file();
+isnt $second, $first, 'replaced jwasm at the same path: contents change';
+isnt +(stat $env)[1], $inode, 'replaced jwasm: file replaced';
+is +($second =~ /^JWASM=(.*)$/m)[0], $jwasm, 'path is the same';
+
+# Likewise for the linker.
+script($wlink, "echo 'Open Watcom Linker Version 2.0'\n# another snapshot\n");
+run();
+isnt env_file(), $second, 'replaced wlink at the same path: contents change';
+
+# A tool that does not run is an error, and the old file stays.
+my $before = env_file();
+script($jwasm, "exit 1\n");
+isnt system("$co/scripts/tools-env $env 2>/dev/null"), 0, 'broken jwasm fails';
+is env_file(), $before, 'and leaves tools.env as it was';
+ok !-e "$env.tmp", 'no temporary file left';
+
+done_testing;
