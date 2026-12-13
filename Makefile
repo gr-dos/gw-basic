@@ -73,7 +73,7 @@ $(OEMOBJ)/.stamp: $(wildcard src/oem/*.ASM) $(TOOLS)
 
 gwbasic: $(EXE)
 
-$(EXE): $(OBJ)/.stamp $(OEMOBJ)/.stamp scripts/link-gwbasic $(TOOLS)
+$(EXE): $(OBJ)/.stamp $(OEMOBJ)/.stamp scripts/link-gwbasic scripts/lib/link-order.sh $(TOOLS)
 	. ./$(TOOLS) && scripts/link-gwbasic $@ $(OBJ) $(OEMOBJ)
 
 # The M1a gate: GW-BASIC reaches Ok under GR-DOS and runs PRINT 2+2.
