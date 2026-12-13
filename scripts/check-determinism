@@ -1,0 +1,74 @@
+#!/bin/sh
+#
+# The determinism check (docs/DESIGN.md, "Reproducibility checks"): two
+# clean builds give identical bytes.
+#
+# The Linux build: the checkout, less build/ and .git/, is copied twice
+# under WORKDIR, at paths of different lengths, so that nothing may depend
+# on where it is built; each copy shares this checkout's fetched tools
+# (build/tools) and runs `make gwbasic`. The prepared tree, every object
+# and GWBASIC.EXE must be the same in both.
+#
+# With --reference, the MASM build instead (local only, needs dosbox-x): a
+# second scripts/reference-build of the prepared tree, into WORKDIR, must
+# give the same objects and GWBASIC.EXE as build/masm (make reference).
+#
+# usage: scripts/check-determinism WORKDIR
+#        scripts/check-determinism --reference WORKDIR
+
+set -eu
+
+reference=
+if [ "${1:-}" = --reference ]; then reference=1; shift; fi
+[ $# -eq 1 ] || { echo "usage: $0 [--reference] WORKDIR" >&2; exit 2; }
+root=$(cd "$(dirname "$0")/.." && pwd)
+work=$1
+rm -rf "${work:?}"
+mkdir -p "$work"
+work=$(cd "$work" && pwd)
+
+# Compare the files under two directories, in both directions; list each
+# that is missing or differs.
+same() {
+  status=0
+  for f in $( (cd "$1" && find . -type f; cd "$2" && find . -type f) | sort -u); do
+    if ! cmp -s "$1/$f" "$2/$f"; then
+      echo "$0: differs: ${f#./} ($1, $2)" >&2
+      status=1
+    fi
+  done
+  return $status
+}
+
+if [ -n "$reference" ]; then
+  [ -d "$root/build/masm/OBJ" ] || { echo "$0: no build/masm: run make reference" >&2; exit 1; }
+  "$root/scripts/reference-build" "$root/build/src" "$root/src/oem" "$work/masm" > "$work/build.log" 2>&1 \
+    || { cat "$work/build.log" >&2; echo "$0: the second reference build failed" >&2; exit 1; }
+  status=0
+  same "$root/build/masm/OBJ" "$work/masm/OBJ" || status=1
+  same "$root/build/masm/OEMOBJ" "$work/masm/OEMOBJ" || status=1
+  cmp "$root/build/masm/GWBASIC.EXE" "$work/masm/GWBASIC.EXE" || status=1
+  [ $status -eq 0 ] || exit 1
+  echo "check-determinism: two MASM/LINK builds are identical, objects and GWBASIC.EXE ($(wc -c < "$work/masm/GWBASIC.EXE") bytes)"
+  exit 0
+fi
+
+[ -d "$root/build/tools" ] || { echo "$0: no build/tools: run make first" >&2; exit 1; }
+for copy in a longer/path/b; do
+  dir=$work/$copy
+  mkdir -p "$dir/build"
+  (cd "$root" && tar --exclude=./build --exclude=./.git -cf - .) | (cd "$dir" && tar -xf -)
+  ln -s "$root/build/tools" "$dir/build/tools"
+  make -C "$dir" gwbasic > "$dir.log" 2>&1 \
+    || { cat "$dir.log" >&2; echo "$0: the build in $dir failed" >&2; exit 1; }
+done
+
+a=$work/a/build
+b=$work/longer/path/b/build
+status=0
+same "$a/src" "$b/src" || status=1
+same "$a/analysis" "$b/analysis" || status=1
+same "$a/oem" "$b/oem" || status=1
+cmp "$a/GWBASIC.EXE" "$b/GWBASIC.EXE" || status=1
+[ $status -eq 0 ] || exit 1
+echo "check-determinism: two clean builds are identical: prepared tree, $(ls "$a/analysis" "$a/oem" | grep -c '\.OBJ$') objects and GWBASIC.EXE ($(wc -c < "$a/GWBASIC.EXE") bytes)"
