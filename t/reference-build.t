@@ -28,6 +28,45 @@ subtest 'a good build' => sub {
   like read_file("$out/manifest.sha256"), qr/A\.OBJ\n.*B\.OBJ\n/, 'manifest written';
 };
 
+sub check () { run({ %env }, "$co/scripts/reference-build", '--check', $src, $out) }
+
+subtest '--check' => sub {
+  my ($status, $log) = build($out);
+  is $status, 0, 'build' or diag $log;
+  ($status, $log) = check();
+  is $status, 0, 'a fresh build passes' or diag $log;
+  like $log, qr/complete and current/, 'says so';
+
+  my %stale = (
+    'an object changed'   => [ sub { write_file("$out/OBJ/A.OBJ", 'bad') },  qr/objects are missing or do not match/ ],
+    'an object deleted'   => [ sub { unlink "$out/OBJ/B.OBJ" },              qr/objects are missing or do not match/ ],
+    'the manifest deleted' => [ sub { unlink "$out/manifest.sha256" },        qr/no manifest/ ],
+    'an object unlisted'  => [ sub { edit_manifest(sub { s/^.*OBJ\/B\.OBJ\n//m }) }, qr/not those of the modules/ ],
+    'a source changed'    => [ sub { write_file("$src/A.ASM", 'new') },      qr/inputs have changed/ ],
+    'a header changed'    => [ sub { write_file("$src/X.H", 'new') },        qr/inputs have changed/ ],
+    'a module added'      => [ sub { write_file("$src/C.ASM", 'new') },      qr/inputs have changed/ ],
+    'MASM.EXE changed'    => [ sub { write_file("$co/grdos/v4.0/src/TOOLS/MASM.EXE", 'masm2') }, qr/inputs have changed/ ],
+  );
+  for my $name (sort keys %stale) {
+    my ($break, $re) = $stale{$name}->@*;
+    my %saved = map { $_ => read_file($_) } "$src/A.ASM", "$src/X.H", "$co/grdos/v4.0/src/TOOLS/MASM.EXE";
+    ($status, $log) = build($out);
+    is $status, 0, "$name: build" or diag $log;
+    $break->();
+    ($status, $log) = check();
+    isnt $status, 0, "$name: --check fails";
+    like $log, $re, "$name: says why";
+    write_file($_, $saved{$_}) for keys %saved;
+    unlink "$src/C.ASM";
+  }
+};
+
+sub edit_manifest ($fn) {
+  local $_ = read_file("$out/manifest.sha256");
+  $fn->();
+  write_file("$out/manifest.sha256", $_);
+}
+
 subtest 'failures' => sub {
   my %fail = (
     'emulator hangs'     => [ { FAKE_DOSBOX_HANG => 1, M1_TIMEOUT => 1 }, qr/dosbox-x timed out after 1 s/ ],

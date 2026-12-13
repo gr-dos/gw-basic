@@ -91,14 +91,15 @@ check-symbols: $(OBJ)/.stamp $(TOOLS)
 	diff -u build/report-undefined.txt build/link-undefined.txt
 	@echo "docs/symbols.md is current and matches the trial link ($$(wc -l < build/link-undefined.txt) symbols)"
 
-reference: $(MASM)/manifest.sha256
-
-$(MASM)/manifest.sha256: $(SRC)/PREPARE.LOG scripts/reference-build scripts/fetch-grdos
-	scripts/reference-build $(SRC) $(MASM)
+# Not a file target: the manifest's timestamp proves nothing. --check
+# verifies the inputs and every object against it; if that fails, saying
+# why, the build is run again.
+reference: $(SRC)/PREPARE.LOG
+	scripts/reference-build --check $(SRC) $(MASM) || scripts/reference-build $(SRC) $(MASM)
 
 # Until the OEM layer exists, the 63 missing routines are stand-ins
 # (scripts/link-compare); then this compares the real GWBASIC.EXE.
-check-reference: $(MASM)/manifest.sha256 $(OBJ)/.stamp $(TOOLS)
+check-reference: reference $(OBJ)/.stamp $(TOOLS)
 	. ./$(TOOLS) && scripts/link-compare docs/symbols.md $(MASM)/OBJ $(OBJ) build/link-compare
 
 clean:

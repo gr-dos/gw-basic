@@ -8,31 +8,66 @@
 # emulation on a developer's machine, never in CI. Needs dosbox-x.
 #
 # Writes OUTDIR/OBJ/*.OBJ, one MASM listing of messages per module in
-# OUTDIR/LOG, and OUTDIR/manifest.sha256 of the objects. Fails if a module
-# does not assemble or has a severe error. Warnings are printed.
+# OUTDIR/LOG, and OUTDIR/manifest.sha256. Fails if a module does not
+# assemble or has a severe error. Warnings are printed.
+#
+# The manifest records the SHA-256 of every input (each source file,
+# MASM.EXE and this script) and of every object. With --check, nothing is
+# built: it fails, saying why, unless OUTDIR holds a complete build of the
+# current inputs whose objects are intact, so that a stale, incomplete or
+# damaged build is never taken for a good one.
 #
 # usage: scripts/reference-build SRCDIR OUTDIR     (e.g. build/src build/masm)
+#        scripts/reference-build --check SRCDIR OUTDIR
 
 set -eu
 
-[ $# -eq 2 ] || { echo "usage: $0 SRCDIR OUTDIR" >&2; exit 2; }
+check=
+if [ "${1:-}" = --check ]; then check=1; shift; fi
+[ $# -eq 2 ] || { echo "usage: $0 [--check] SRCDIR OUTDIR" >&2; exit 2; }
 src=$1
 out=$2
 root=$(cd "$(dirname "$0")/.." && pwd)
 timeout_secs=${M1_TIMEOUT:-600}
 
-command -v dosbox-x > /dev/null || { echo "$0: dosbox-x not found" >&2; exit 1; }
 grdos=$("$root/scripts/fetch-grdos")
+masm_exe="$grdos/v4.0/src/TOOLS/MASM.EXE"
+
+# The source files a build reads, and the modules it assembles.
+inputs=$(cd "$src" && ls | grep -E '\.(ASM|H)$|^GIO86U$|^MSDOSU$' | LC_ALL=C sort)
+modules=$(echo "$inputs" | sed -n 's/\.ASM$//p')
+[ -n "$modules" ] || { echo "$0: no modules in $src" >&2; exit 1; }
+
+# The manifest's input lines, from the current inputs.
+input_sums() {
+  (cd "$src" && echo "$inputs" | xargs sha256sum) | sed 's|  |  SRC/|'
+  sha256sum < "$masm_exe" | sed 's|  -$|  TOOLS/MASM.EXE|'
+  sha256sum < "$0" | sed 's|  -$|  scripts/reference-build|'
+}
+
+if [ -n "$check" ]; then
+  stale() { echo "reference build in $out: $1" >&2; exit 1; }
+  manifest="$out/manifest.sha256"
+  [ -f "$manifest" ] || stale "no manifest"
+  [ "$(grep -v '  OBJ/' "$manifest")" = "$(input_sums)" ] \
+    || stale "inputs have changed (sources, MASM.EXE or this script)"
+  [ "$(sed -n 's|^.*  OBJ/\(.*\)\.OBJ$|\1|p' "$manifest")" = "$modules" ] \
+    || stale "the objects listed are not those of the modules in $src"
+  (cd "$out" && grep '  OBJ/' manifest.sha256 | sha256sum -c --quiet > /dev/null 2>&1) \
+    || stale "objects are missing or do not match the manifest"
+  echo "reference build in $out is complete and current"
+  exit 0
+fi
+
+command -v dosbox-x > /dev/null || { echo "$0: dosbox-x not found" >&2; exit 1; }
 
 # Refuses, deleting nothing, unless OUTDIR is safe to delete (OutDir.pm).
 out=$("$root/scripts/reset-outdir" reference-build "$out")
 mkdir -p "$out/SRC" "$out/OBJ" "$out/LOG" "$out/TOOLS"
-cp "$grdos/v4.0/src/TOOLS/MASM.EXE" "$out/TOOLS/"
-for f in "$src"/*.ASM "$src"/*.H "$src/GIO86U" "$src/MSDOSU"; do
-  cp "$f" "$out/SRC/"
+cp "$masm_exe" "$out/TOOLS/"
+for f in $inputs; do
+  cp "$src/$f" "$out/SRC/"
 done
-
-modules=$(cd "$out/SRC" && ls *.ASM | sed 's/\.ASM$//')
 
 # One MASM run per module. Every module is assembled, even after a failure,
 # so that all of them are reported; STATUS.TXT only says the batch finished.
@@ -94,5 +129,9 @@ if [ -n "$failed" ]; then
   exit 1
 fi
 
-(cd "$out/OBJ" && sha256sum *.OBJ) > "$out/manifest.sha256"
+{
+  input_sums
+  (cd "$out" && echo "$modules" | sed 's|.*|OBJ/&.OBJ|' | xargs sha256sum)
+} > "$out/manifest.sha256.tmp"
+mv "$out/manifest.sha256.tmp" "$out/manifest.sha256"
 echo "reference build: OK, $(echo "$modules" | wc -l) modules ($out/manifest.sha256)"
