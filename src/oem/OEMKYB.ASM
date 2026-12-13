@@ -100,9 +100,13 @@ KEYTAB	DB	48H,1EH		; Up
 	DB	77H,0CH		; Ctrl-Home: clear the window
 	DB	0
 
-; POLLEV: ZF clear if an event may need handling: a key is waiting.
-POLLEV:	MOV	AH,1
+; POLLEV: ZF clear if an event may need handling: a key is waiting. Keeps
+; every register: CHKINT (GWSTS.ASM) saves none around it. POP keeps the
+; flags INT 16h returns.
+POLLEV:	PUSH	AX
+	MOV	AH,1
 	INT	16H
+	POP	AX
 	RET
 
 ; INKMAP: map a key for INKEY$; INFMAP, the same for INPUT$. ZF clear on

@@ -58,7 +58,7 @@ A one-byte CR ends the input line (SCNEDT.ASM:180-181). ESC is never passed as a
 | Routine | Entry | Exit | Notes |
 | --- | --- | --- | --- |
 | `KEYINP` | — | as above | Keeps SI, DI, BP, DS, ES (GIOKYB.ASM:317, 346-351) |
-| `POLLEV` | — | ZF = 0: poll keys, pen, joystick, COM | Called before every statement (GWSTS.ASM:996-1016). Returning ZF = 0 when a key is waiting lets Ctrl-Break stop a program |
+| `POLLEV` | — | ZF = 0: poll keys, pen, joystick, COM | Called before every statement (GWSTS.ASM:996-1016), by `CHKINT`, which saves no register around it, so it must keep them all. Returning ZF = 0 when a key is waiting lets Ctrl-Break stop a program |
 | `INKMAP`, `INFMAP` | a key as from `KEYINP`, with its flags | ZF = 1: drop; CF = 1: two bytes AH, AL; else AL | What `INKEY$` and `INPUT$` return (GIOKYB.ASM:238, 821) |
 | `MAPSUP` | AL = letter of an Alt-letter key (80h, letter) | CH = keyword number; 0: none | Only reached if `KEYINP` makes such keys (GIOKYB.ASM:642) |
 | `CSRDSP` | AL = cursor: 0 off, 1 insert, 2 overwrite, 3 `LOCATE`'s | — | Keeps all but AX (GIOKYB.ASM:874). DX is not reliable on every path, so the position is read from `CSRY`, `CSRX` *(inferred)* |
