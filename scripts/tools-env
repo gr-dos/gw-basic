@@ -3,9 +3,10 @@
 # Write the toolchain environment (JWASM, WATCOM) for the Makefile to OUT.
 # Runs on every build: the fetch scripts are idempotent and only rebuild
 # what is missing, so deleting build/tools or moving the checkout is
-# repaired here. Each tool is checked to exist and run. OUT is replaced
-# through a temporary file, and only when its contents change, so an
-# unchanged toolchain does not force a rebuild.
+# repaired here. Each tool is checked to exist and run, and OUT records its
+# SHA-256 as well as its path. OUT is replaced through a temporary file, and
+# only when its contents change, so an unchanged toolchain does not force a
+# rebuild, and a changed one, even at the same path, does.
 #
 # usage: scripts/tools-env OUT
 
@@ -24,8 +25,15 @@ watcom=$("$root/scripts/fetch-watcom")
 "$watcom/binl64/wlink" '-?' < /dev/null 2>&1 | grep -q '^Open Watcom Linker' \
   || { echo "$0: $watcom/binl64/wlink does not run" >&2; exit 1; }
 
+# The tools' hashes identify the toolchain, so a different assembler or
+# linker at the same path still changes OUT and forces the objects to be
+# rebuilt.
+jwasm_sha256=$(sha256sum < "$jwasm" | cut -c1-64)
+wlink_sha256=$(sha256sum < "$watcom/binl64/wlink" | cut -c1-64)
+
 mkdir -p "$(dirname "$out")"
-printf 'JWASM=%s\nWATCOM=%s\nexport WATCOM\n' "$jwasm" "$watcom" > "$out.tmp"
+printf 'JWASM=%s\nWATCOM=%s\nexport WATCOM\nJWASM_SHA256=%s\nWLINK_SHA256=%s\n' \
+  "$jwasm" "$watcom" "$jwasm_sha256" "$wlink_sha256" > "$out.tmp"
 if cmp -s "$out.tmp" "$out"; then
   rm -f "$out.tmp"
 else
