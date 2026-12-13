@@ -1,0 +1,84 @@
+#!/bin/sh
+#
+# M1 reference build: assemble every module of the prepared tree with
+# MASM 5.10 under DOSBox-X (docs/DESIGN.md). MASM comes from GR-DOS's
+# vendored MS-DOS 4.00 tree (scripts/fetch-grdos), as in GR-DOS's own M1.
+#
+# Local use only: like GR-DOS (its decision 4), the MS-DOS tools run under
+# emulation on a developer's machine, never in CI. Needs dosbox-x.
+#
+# Writes OUTDIR/OBJ/*.OBJ, one MASM listing of messages per module in
+# OUTDIR/LOG, and OUTDIR/manifest.sha256 of the objects. Fails if a module
+# does not assemble or has a severe error. Warnings are printed.
+#
+# usage: scripts/reference-build SRCDIR OUTDIR     (e.g. build/src build/masm)
+
+set -eu
+
+[ $# -eq 2 ] || { echo "usage: $0 SRCDIR OUTDIR" >&2; exit 2; }
+src=$1
+out=$2
+root=$(cd "$(dirname "$0")/.." && pwd)
+timeout_secs=${M1_TIMEOUT:-600}
+
+command -v dosbox-x > /dev/null || { echo "$0: dosbox-x not found" >&2; exit 1; }
+grdos=$("$root/scripts/fetch-grdos")
+
+rm -rf "$out"
+mkdir -p "$out/SRC" "$out/OBJ" "$out/LOG" "$out/TOOLS"
+out=$(cd "$out" && pwd)
+cp "$grdos/v4.0/src/TOOLS/MASM.EXE" "$out/TOOLS/"
+for f in "$src"/*.ASM "$src"/*.H "$src/GIO86U" "$src/MSDOSU"; do
+  cp "$f" "$out/SRC/"
+done
+
+modules=$(cd "$out/SRC" && ls *.ASM | sed 's/\.ASM$//')
+
+# One MASM run per module. Every module is assembled, even after a failure,
+# so that all of them are reported; STATUS.TXT only says the batch finished.
+{
+  printf '%s\r\n' '@echo off' 'cd \SRC'
+  for m in $modules; do
+    printf 'C:\\TOOLS\\MASM %s.ASM,C:\\OBJ\\%s.OBJ,NUL,NUL; >C:\\LOG\\%s.LOG\r\n' "$m" "$m" "$m"
+  done
+  printf '%s\r\n' 'echo OK>C:\STATUS.TXT'
+} > "$out/BUILD.BAT"
+
+dosbox-x -version 2>&1 | head -1 > "$out/dosbox-x.version"
+
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
+timeout "$timeout_secs" dosbox-x -silent -nogui -nomenu -defaultconf \
+  -set "cpu cycles=max" \
+  -set "dos ver=5.0" \
+  -set "dos lfn=false" \
+  -c "mount c \"$out\"" \
+  -c "c:" \
+  -c "call BUILD.BAT" \
+  > "$out/dosbox-x.log" 2>&1 || true
+
+status=$(tr -d '\r\n' < "$out/STATUS.TXT" 2>/dev/null || echo MISSING)
+
+# Every module must have its object and report no severe errors, whatever
+# STATUS.TXT says.
+failed=
+for m in $modules; do
+  log="$out/LOG/$m.LOG"
+  if [ ! -s "$out/OBJ/$m.OBJ" ] || ! tr -d '\r' < "$log" | grep -q '^ *0 Severe  *Errors$'; then
+    failed="$failed $m"
+  fi
+done
+for log in "$out"/LOG/*.LOG; do
+  tr -d '\r' < "$log" | grep -E '(warning|error) A[0-9]+:' || true
+done
+
+if [ "$status" != OK ]; then
+  echo "reference build: FAILED, BUILD.BAT did not finish (see $out/dosbox-x.log)" >&2
+  exit 1
+fi
+if [ -n "$failed" ]; then
+  echo "reference build: FAILED:$failed (logs in $out/LOG)" >&2
+  exit 1
+fi
+
+(cd "$out/OBJ" && sha256sum *.OBJ) > "$out/manifest.sha256"
+echo "reference build: OK, $(echo "$modules" | wc -l) modules ($out/manifest.sha256)"

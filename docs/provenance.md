@@ -49,7 +49,9 @@ Upstream does not assemble with any available assembler as published. `scripts/p
 | `marker-equate` | 1 | An empty marker macro defined with a nested `&endm` in `BINTRP.H` becomes an equate; it is only tested with `IFNDEF` |
 | `join-math` | 1 | `MATH.ASM` = `MATH1.ASM` + `MATH2.ASM` |
 
-With these rules, all 34 modules assemble with GR-DOS's JWasm (`-Zm -Zj -fpc`) without errors. One warning remains: `SCNDRV.ASM(2284)` uses the text macro `SCROL2` before it is defined. M1 will check whether that changes the generated code.
+With these rules, all 34 modules assemble with GR-DOS's JWasm (`-Zm -Zj -fpc`) without errors. One warning remains: `SCNDRV.ASM(2284)` uses the text macro `SCROL2` before it is defined.
+
+The same prepared tree also assembles with MASM 5.10 (`make reference`, under DOSBox-X), which needed only `quote-arg`. MASM gives one warning: `GWEVAL.ASM(452): warning A4057: Illegal size for operand`, on `MOV DX,OFFSET 256*100+OPCNT`. Two MASM builds give identical objects.
 
 `t/prepare-tree.t` tests each rule on small examples, including text inside quotes and comments, which no rule touches. `t/golden/` holds the expected `PREPARE.LOG` and a SHA-256 of every prepared file, and `make check` fails if the prepared tree differs from it, so any change to the output shows up in review. `make golden` updates it after a deliberate change.
 

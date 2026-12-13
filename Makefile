@@ -9,14 +9,19 @@
 #                        tree matches t/golden/, and that docs/symbols.md is
 #                        current and agrees with a trial link
 #   make golden          rewrite t/golden/ after a deliberate change to prepare-tree
+#
+# Local only, never in CI (needs dosbox-x; see scripts/reference-build):
+#
+#   make reference       assemble every module with MASM 5.10 under DOSBox-X
 
 SRC      := build/src
 OBJ      := build/analysis
+MASM     := build/masm
 TOOLS    := build/tools.env
 JWFLAGS  := -q -Zm -Zj -fpc
 
 .PHONY: all prepare analysis symbols check test check-upstream check-prepare \
-        check-symbols golden clean FORCE
+        check-symbols golden reference clean FORCE
 
 # A recipe that fails or is interrupted must not leave a target that looks current.
 .DELETE_ON_ERROR:
@@ -84,5 +89,11 @@ check-symbols: $(OBJ)/.stamp $(TOOLS)
 	diff -u build/report-undefined.txt build/link-undefined.txt
 	@echo "docs/symbols.md is current and matches the trial link ($$(wc -l < build/link-undefined.txt) symbols)"
 
+reference: $(MASM)/manifest.sha256
+
+$(MASM)/manifest.sha256: $(SRC)/PREPARE.LOG scripts/reference-build scripts/fetch-grdos
+	scripts/reference-build $(SRC) $(MASM)
+
 clean:
-	rm -rf $(SRC) $(OBJ) $(TOOLS) build/symbols.md build/*-undefined.txt build/prepared.sha256
+	rm -rf $(SRC) $(OBJ) $(MASM) $(TOOLS) build/symbols.md build/*-undefined.txt \
+	  build/prepared.sha256
