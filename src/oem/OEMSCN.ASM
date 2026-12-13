@@ -25,14 +25,19 @@ CSEG	SEGMENT PUBLIC 'CODESG'
 	EXTRN	SCNSWI:NEAR, SCNCLR:NEAR
 	PUBLIC	SCROUT, SCRINP, SCROLL, CLRSCN, CLREOL, EDTMAP, PRTMAP
 	PUBLIC	FKYADV, FKYFMT, SWIDTH, CSRATR, SCRATR, SCRSTT, SETCLR
-	PUBLIC	SETFBC, GETFBC, LCPY, OSINIT, OSVSEG
+	PUBLIC	SETFBC, GETFBC, LCPY, OSINIT, OSTERM, OSVSEG
 
-; OSINIT: called once by GWINI. Sets 80x25 text mode, which also clears the
-; screen, tells the screen editor the size and homes the cursor.
+; OSINIT: called once by GWINI. Saves the cursor shape for OSTERM, sets
+; 80x25 text mode, which also clears the screen, tells the screen editor
+; the size and homes the cursor.
 OSINIT:	PUSH	AX
 	PUSH	BX
 	PUSH	CX
 	PUSH	DX
+	MOV	AH,3		; get the cursor shape
+	XOR	BH,BH
+	INT	10H
+	MOV	OSCSHP,CX
 	MOV	AH,0FH		; get video mode
 	INT	10H
 	MOV	BX,0B800H
@@ -52,6 +57,24 @@ OSINI1:	MOV	OSVSEG,BX
 	POP	DX
 	POP	CX
 	POP	BX
+	POP	AX
+	RET
+
+; OSTERM: called once by GWTERM, before SYSTEM returns to DOS. CSRDSP may
+; have hidden the cursor or changed its shape: restore the shape OSINIT
+; saved, or this mode's usual underline if that one was hidden too.
+OSTERM:	PUSH	AX
+	PUSH	CX
+	MOV	CX,OSCSHP
+	TEST	CH,20H
+	JZ	OSTRM1
+	MOV	CX,0607H	; colour
+	CMP	OSVSEG,0B000H
+	JNE	OSTRM1
+	MOV	CX,0B0CH	; monochrome
+OSTRM1:	MOV	AH,1
+	INT	10H
+	POP	CX
 	POP	AX
 	RET
 
@@ -435,6 +458,7 @@ OSATTR	DB	07H		; current attribute
 OSFG	DB	7		; foreground colour
 OSBG	DB	0		; background colour
 OSFKTB	DB	6,10,1		; function key line: chars a key, keys, first
+OSCSHP	DW	0607H		; the cursor shape before GW-BASIC started
 DSEG	ENDS
 
 	END

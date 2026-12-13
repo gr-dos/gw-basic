@@ -10,7 +10,7 @@
 CSEG	SEGMENT PUBLIC 'CODESG'
 	ASSUME	CS:CSEG
 
-	EXTRN	OSINIT:NEAR
+	EXTRN	OSINIT:NEAR, OSTERM:NEAR
 	PUBLIC	GWINI, GETHED, SETCBF, SEGINI, GWTERM, PEKFLT, POKFLT
 
 ; GWINI: start-up, before any output. Sets up the screen.
@@ -34,8 +34,9 @@ SETCBF:	XOR	DX,DX
 ; interrupt handler here needs to know.
 SEGINI:	RET
 
-; GWTERM: SYSTEM, just before returning to DOS. Nothing to undo.
-GWTERM:	RET
+; GWTERM: SYSTEM, just before returning to DOS. Gives DOS back a visible
+; cursor.
+GWTERM:	JMP	OSTERM
 
 ; PEKFLT, POKFLT: PEEK and POKE ES:BX (POKE: ES:DX = AL) as normal: ZF
 ; clear.

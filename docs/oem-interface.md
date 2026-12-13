@@ -71,7 +71,7 @@ A one-byte CR ends the input line (SCNEDT.ASM:180-181). ESC is never passed as a
 | `GETHED` | — | BX = CS offset of a 0-terminated string; ZF = 0: always show the banner | Microsoft's line follows it after CR LF (GWINIT.ASM:394-415) |
 | `SETCBF` | CX = COM buffer paragraph, DX = `/C:` size, ZF = 0 if given | DX = buffer size, CF = 1: out of memory | Keeps CX (ITSA86.ASM:218-232) |
 | `SEGINI` | DS = the moved data segment, interrupts off | — | For interrupt handlers that keep a copy of DS |
-| `GWTERM` | — | — | `SYSTEM`, before returning to DOS. Undo anything `GWINI` hooked |
+| `GWTERM` | — | — | `SYSTEM`, before returning to DOS. Undo anything `GWINI` hooked, and give DOS back a visible cursor: `CSRDSP` may have hidden it or changed its shape |
 | `PEKFLT`, `POKFLT` | ES:BX (PEEK); ES:DX, AL (POKE) | ZF = 0: as normal; ZF = 1: PEEK value in AL, or skip the POKE | GWMAIN.ASM:3042-3074 |
 
 ## Devices (OEMDEV)
