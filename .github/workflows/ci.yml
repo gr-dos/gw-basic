@@ -62,10 +62,14 @@ jobs:
       - name: Harness tests
         run: make run-tests
 
+      - name: Harness failure tests
+        run: make harness-test
+
       - name: Screens and COM1
         if: always()
         run: |
-          for f in build/smoke/*.txt build/oem-test/*.txt build/run-tests/*.txt build/run-tests/serial.log; do
+          for f in build/smoke/*.txt build/oem-test/*.txt build/run-tests/*.txt build/run-tests/serial.log \
+                   build/harness-test/*.txt build/harness-test/serial.log; do
             [ -f "$f" ] && { echo "== $f"; cat "$f"; }
           done
           true

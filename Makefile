@@ -12,6 +12,8 @@
 #                        there too (scripts/oem-test)
 #   make run-tests       run tests/bas/*.BAS unattended there, results on COM1
 #                        (scripts/run-tests)
+#   make harness-test    check the harness fails as it should, on tests/harness
+#                        (scripts/harness-test)
 #   make check           run the tests in t/; check upstream/, that the prepared
 #                        tree matches t/golden/, and that docs/symbols.md is
 #                        current and agrees with a trial link
@@ -34,7 +36,7 @@ MASM     := build/masm
 TOOLS    := build/tools.env
 JWFLAGS  := -q -Zm -Zj -fpc
 
-.PHONY: all prepare analysis symbols gwbasic smoke oem-test run-tests check test check-upstream \
+.PHONY: all prepare analysis symbols gwbasic smoke oem-test run-tests harness-test check test check-upstream \
         check-prepare check-symbols golden reference check-reference \
         smoke-reference clean FORCE
 
@@ -99,6 +101,9 @@ oem-test: $(EXE) $(DOSTESTS)/SCROLLT.EXE
 run-tests: $(EXE)
 	scripts/run-tests $(EXE) tests/bas build/run-tests
 
+harness-test: $(EXE)
+	scripts/harness-test $(EXE) tests/harness build/harness-test
+
 symbols: docs/symbols.md
 
 docs/symbols.md: $(OBJ)/.stamp scripts/symbol-report
@@ -158,4 +163,4 @@ smoke-reference: reference
 clean:
 	rm -rf $(SRC) $(OBJ) $(OEMOBJ) $(MASM) $(TOOLS) build/symbols.md build/*-undefined.txt \
 	  build/prepared.sha256 build/link-compare $(EXE) build/GWBASIC.MAP build/smoke \
-	  build/smoke-masm $(DOSTESTS) build/oem-test build/run-tests
+	  build/smoke-masm $(DOSTESTS) build/oem-test build/run-tests build/harness-test

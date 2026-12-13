@@ -1,0 +1,2 @@
+10 ' Writes no RESULT.TXT
+20 SYSTEM

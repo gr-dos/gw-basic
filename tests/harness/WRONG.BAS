@@ -1,0 +1,5 @@
+10 ' Its result is not WRONG.OUT
+20 OPEN "O",#1,"RESULT.TXT"
+30 PRINT #1,"WRONG"
+40 CLOSE #1
+50 SYSTEM
