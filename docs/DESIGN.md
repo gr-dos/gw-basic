@@ -70,8 +70,8 @@ The MASM build exists only to prove the JWasm build correct. CI runs only the Li
 | --- | --- |
 | `upstream/` | Microsoft source at `edf82c2`, byte for byte, with its `LICENSE`; commit and tree hashes in `docs/provenance.md` |
 | `src/oem/` | Our OEM modules, MIT, with per-file headers |
-| `scripts/` | `prepare-tree`, `fetch-grdos`, `fetch-jwasm`, `fetch-watcom`, `tools-env`, `check-upstream`, `symbol-report`, `trial-link` (M0); `reference-build`, `link-compare`, `link-gwbasic`, `smoke-test`, `oem-test`, `fetch-grdos-image` (M1a); `run-tests` (M1b); `check-8086` (later) |
-| `tests/` | `oem/`: DOS programs that test one OEM module (M1a); `bas/`: `.BAS` tests with golden output, run by the harness (M1b), growing into the corpus (M3) |
+| `scripts/` | `prepare-tree`, `fetch-grdos`, `fetch-jwasm`, `fetch-watcom`, `tools-env`, `check-upstream`, `symbol-report`, `trial-link` (M0); `reference-build`, `link-compare`, `link-gwbasic`, `smoke-test`, `oem-test`, `fetch-grdos-image` (M1a); `run-tests`, `harness-test` (M1b); `check-8086` (later) |
+| `tests/` | `oem/`: DOS programs that test one OEM module (M1a); `bas/`: `.BAS` tests with golden output, run by the harness (M1b), growing into the corpus (M3); `harness/`: tests that fail on purpose, to test the harness (M1b) |
 | `docs/` | `provenance.md`, `symbols.md` (M0); `oem-interface.md` (M1a); feature matrix, dialect notes, `reference-build.sha256` (later) |
 | `Makefile` | `make` builds `build/GWBASIC.EXE`, `make check` runs both reproducibility checks, `make test` runs QEMU, `make dist` makes the zip. For now `make test` runs `t/`, and the QEMU harness is `make run-tests`; M3 settles the names |
 
@@ -120,7 +120,15 @@ Every test runs headless in CI except real-hardware runs. A test passes when an 
 
 GW-BASIC writes to the screen through BIOS, so DOS `>` redirection of the interpreter's own output probably captures nothing. The harness therefore relies on result files. M1b checked that `SYSTEM` returns cleanly to the batch file and that files written by the interpreter are fully flushed, a file left open included (`tests/bas/FLUSH.BAS`).
 
-As built in M1b (`scripts/run-tests`, `scripts/lib/Harness.pm`), `RUN.BAT` also sends `GWB-START NAME` before each test, and `GWB-DONE` at the end. A test that has not reported 20 seconds after it started fails as hung; the host then types Ctrl-C and `SYSTEM` so the other tests still run. Nothing is typed while tests pass.
+As built in M1b (`scripts/run-tests`, `scripts/lib/Harness.pm`):
+
+- **Markers.** Every marker holds the run's own id, `GWB-` and eight random hex digits. `RUN.BAT` sends `ID START NAME` before each test, then `ID RESULT NAME`, the file and `ID END NAME`; or `ID NO-RESULT NAME`; and `ID DONE` at the end. A test cannot know the id, so a result holding marker-like lines cannot end its own report or the run (`tests/bas/MARKERS.BAS`).
+- **Order.** The host reads the COM1 log in order: `START`, then a report, for each test in turn, then `DONE` and nothing after. A log cut off partway is still coming. Anything else is malformed, and the run fails.
+- **Isolation.** Each test runs in its own directory, `C:\T\NAME`, with `NAME.BAS` and its fixtures (the files in `tests/bas/NAME/`, read-only), so no test sees another's files (`ISO_A`, `ISO_B`). If an old `RESULT.TXT` cannot be removed, `RUN.BAT` sends `ID STALE NAME` and does not run the test.
+- **Hung tests.** A test that has not reported 20 seconds after its `START` fails as hung. The host stops it so the other tests still run, but only while it is still running: it types Ctrl-C, waits for BASIC's `Break in` and `Ok`, and only then types `SYSTEM`. If the test reports meanwhile, nothing is typed. If COM1 moves on after Ctrl-C, or `Ok` does not come, the keys may have gone elsewhere, and the run stops there and fails. Nothing is typed while tests pass.
+- **Failure tests.** `make harness-test` runs `tests/harness/`, tests that fail on purpose: a wrong result, no result, a stale read-only result that would otherwise pass, two that never end, then one that passes. It checks each is reported as it should be. `t/harness.t` covers the races and other failures against a stand-in VM: a test that reports during recovery, QEMU exiting, malformed logs.
+
+The transport is text. `TYPE` stops at the first Ctrl-Z, and results are compared as text with CR LF made LF. A result cannot show a file's exact bytes or length; a test that needs those prints them, in hex say, or the host reads the file from the image.
 
 This 1983 GW-BASIC writes sequential files as whole 128-byte FCB records, with a Ctrl-Z after the text (`GIODSK.ASM`, `DSKCLS` and `$WRITS`). `TYPE` stops at the Ctrl-Z, so results are unaffected, but `LOF` gives the size in whole records: 128 for a short file.
 
@@ -187,13 +195,14 @@ The milestones follow GR-DOS's M0 to M2 sequence, then add the run, package and 
 - **The reference build.** `make reference` assembles all 34 modules and ours with MASM 5.10, and links `GWBASIC.EXE` with LINK 3.65, under DOSBox-X. Two clean builds are identical, objects and executable. `make check-reference` shows that MASM's and JWasm's objects link to identical executables.
 - **The smoke test.** `make smoke` (and `make smoke-reference` for LINK's executable) boots the pinned GR-DOS floppy in QEMU, types `GWBASIC`, `PRINT 2+2` and `SYSTEM`, and reads each result from the screen in video memory. `make oem-test` tests the OEM layer more widely the same way. It runs `SCROLL` against a reference copy (`tests/oem/SCROLLT.ASM`), then a program with `LIST` and `RUN`, scrolling, editing keys, `COLOR` and `SCREEN()`, Ctrl-C, the errors for what the layer lacks, and the cursor `SYSTEM` leaves. Both test the screen and keyboard routines directly; the COM1 harness above is M1b's, for programs that run unattended.
 
-**M1b status:** done. `make run-tests` runs the harness described above (`scripts/run-tests`). Under GR-DOS in QEMU, a test-only boot floppy runs `C:\RUN.BAT` from a hard disk image, and each test's result comes back on COM1, sent by DOS, and is compared with its golden file. `tests/bas/` holds the first three tests:
+**M1b status:** done. `make run-tests` runs the harness described above (`scripts/run-tests`). Under GR-DOS in QEMU, a test-only boot floppy runs `C:\RUN.BAT` from a hard disk image, and each test's result comes back on COM1, sent by DOS, and is compared with its golden file. `tests/bas/` holds the first tests:
 
 - `SMOKE` is the gate: `PRINT 2+2` to a result file, then `SYSTEM` back to `RUN.BAT`.
 - `FLUSH` writes 100 lines and leaves the file open for `SYSTEM` to close.
 - `FILEIO` writes, appends and reads back a sequential file, then uses `NAME` and `KILL`.
+- `MARKERS`, `ISO_A` and `ISO_B`, and `FIXTURE` test the harness itself: marker-like results, isolation, and fixtures.
 
-All three pass with both the Linux and the MASM/LINK executables, and CI runs them. File and device I/O needed no OEM code: Microsoft's `MSDOSU` and `GIODSK` do it through DOS's FCB calls, which GR-DOS handles.
+All pass with both the Linux and the MASM/LINK executables, and CI runs them and `make harness-test`. File and device I/O needed no OEM code: Microsoft's `MSDOSU` and `GIODSK` do it through DOS's FCB calls, which GR-DOS handles.
 
 ## Decisions
 

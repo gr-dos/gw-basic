@@ -32,9 +32,10 @@ make oem-test # there too, test the screen, editor and keyboard: SCROLL,
               # LIST/RUN, scrolling, editing keys, COLOR, Ctrl-C, SYSTEM
 make run-tests # run tests/bas/*.BAS unattended from a C: disk; each result
               # comes back on COM1 and must match its .OUT file
+make harness-test # check the harness fails as it should, on tests/harness
 ```
 
-These three also need `qemu-system-i386` and mtools. They download GR-DOS's
+These also need `qemu-system-i386` and mtools. They download GR-DOS's
 360 KB boot floppy from the pinned release.
 
 The reference build runs MASM 5.10 and LINK 3.65 from MS-DOS 4.00 under
