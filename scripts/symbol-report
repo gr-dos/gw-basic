@@ -27,9 +27,6 @@ if the committed C<docs/symbols.md> is out of date.
 
 =cut
 
-my ($srcdir, $objdir) = @ARGV;
-die "usage: $0 SRCDIR OBJDIR\n" unless defined $objdir;
-
 # Names that scripts/prepare-tree renamed with a trailing "_".
 my %renamed = map { $_ => 1 } qw(
   PUSHF IDIV INT NEG LOOP FDIV FCOMP FADD FSUB FFREE
@@ -41,53 +38,90 @@ sub original ($name) {
   return $base ne $name && $renamed{$base} ? $base : $name;
 }
 
+# Readers for the fields of one record body. Each dies if the field runs
+# past the end of the body.
+sub need ($data, $pos, $n, $what) {
+  die "$what runs past the end of the record\n" if $pos + $n > length $$data;
+}
+
 sub index_field ($data, $pos) {
+  need($data, $$pos, 1, 'index field');
   my $b = ord substr($$data, $$pos++, 1);
   return $b unless $b & 0x80;
+  need($data, $$pos, 1, 'two-byte index field');
   return (($b & 0x7f) << 8) | ord substr($$data, $$pos++, 1);
 }
 
 sub counted ($data, $pos) {
+  need($data, $$pos, 1, 'name length');
   my $len = ord substr($$data, $$pos++, 1);
+  need($data, $$pos, $len, 'name');
   my $s = substr($$data, $$pos, $len);
   $$pos += $len;
   return $s;
 }
 
-sub read_omf ($path) {
-  open my $fh, '<:raw', $path or die "$path: $!";
-  local $/;
-  my $obj = <$fh>;
+sub skip_bytes ($data, $pos, $n, $what) {
+  need($data, $$pos, $n, $what);
+  $$pos += $n;
+}
+
+# Parse the 16/32-bit OMF object in $obj and return its EXTDEF and PUBDEF
+# names. Dies, naming $path and the offset, if a record is truncated,
+# malformed or has a bad checksum, or if there is no MODEND.
+sub parse_omf ($path, $obj) {
   my (@ext, @pub);
   my $pos = 0;
-  while($pos + 3 <= length $obj) {
+  while(1) {
+    die "$path: no MODEND record\n" if $pos >= length $obj;
+    die "$path: truncated record header at offset $pos\n" if $pos + 3 > length $obj;
     my ($type, $len) = unpack 'C v', substr($obj, $pos, 3);
-    my $body = substr($obj, $pos + 3, $len - 1);    # without checksum
-    $pos += 3 + $len;
+    die "$path: record at offset $pos has length 0\n" if $len == 0;
+    die "$path: record at offset $pos (type 0x" . sprintf('%02X', $type)
+      . ", length $len) runs past the end of the file\n"
+      if $pos + 3 + $len > length $obj;
+    my $record = substr($obj, $pos, 3 + $len);
+    my $sum = unpack '%8C*', $record;
+    die "$path: bad checksum in record at offset $pos\n"
+      if $sum != 0 && ord(substr $record, -1) != 0;
+    my $body = substr($record, 3, $len - 1);    # without checksum
     my $p = 0;
-    if($type == 0x8C) {                             # EXTDEF
-      while($p < length $body) {
-        push @ext, counted(\$body, \$p);
-        index_field(\$body, \$p);
+    eval {
+      if($type == 0x8C) {                         # EXTDEF
+        while($p < length $body) {
+          push @ext, counted(\$body, \$p);
+          index_field(\$body, \$p);               # type
+        }
       }
-    }
-    elsif($type == 0x90 || $type == 0x91) {         # PUBDEF
-      my $off = $type == 0x91 ? 4 : 2;
-      index_field(\$body, \$p);                     # group
-      my $seg = index_field(\$body, \$p);
-      $p += 2 if $seg == 0;                         # frame
-      while($p < length $body) {
-        push @pub, counted(\$body, \$p);
-        $p += $off;
-        index_field(\$body, \$p);
+      elsif($type == 0x90 || $type == 0x91) {     # PUBDEF
+        my $off = $type == 0x91 ? 4 : 2;
+        index_field(\$body, \$p);                 # group
+        my $seg = index_field(\$body, \$p);
+        skip_bytes(\$body, \$p, 2, 'frame') if $seg == 0;
+        while($p < length $body) {
+          push @pub, counted(\$body, \$p);
+          skip_bytes(\$body, \$p, $off, 'public offset');
+          index_field(\$body, \$p);               # type
+        }
       }
-    }
-    elsif($type == 0xB0) {                          # COMDEF: defines the name
-      die "$path: COMDEF not supported\n";
-    }
-    last if $type == 0x8A || $type == 0x8B;         # MODEND
+      elsif($type == 0xB0) {                      # COMDEF: defines the name
+        die "COMDEF not supported\n";
+      }
+      1;
+    } or die "$path: record type 0x" . sprintf('%02X', $type) . " at offset $pos: $@";
+    $pos += 3 + $len;
+    last if $type == 0x8A || $type == 0x8B;       # MODEND
   }
+  die "$path: " . (length($obj) - $pos) . " bytes after MODEND\n"
+    if substr($obj, $pos) =~ /[^\0]/;
   return (\@ext, \@pub);
+}
+
+sub read_omf ($path) {
+  open my $fh, '<:raw', $path or die "$path: $!\n";
+  local $/;
+  my $obj = <$fh>;
+  return parse_omf($path, $obj);
 }
 
 # EXTRN declarations in the prepared source give each symbol's kind.
@@ -109,6 +143,18 @@ sub extrn_kinds ($dir) {
   return \%kind;
 }
 
+# A symbol's kind from its EXTRN type: 'routine' or 'data (TYPE)'. Dies if
+# the type is missing or not one the assembler allows, so that an unknown
+# symbol can never be counted as data.
+my %data_type = map { $_ => 1 } qw( BYTE WORD DWORD FWORD QWORD TBYTE ABS );
+
+sub classify ($sym, $type) {
+  die "$sym: no EXTRN declaration gives its type\n" unless defined $type;
+  return 'routine' if $type =~ /^(?:NEAR|FAR|PROC)\z/;
+  return "data ($type)" if $data_type{$type};
+  die "$sym: unknown EXTRN type '$type'\n";
+}
+
 # Subsystem by referencing module, most specific first.
 my @subsystems = (
   [ 'Screen and text editor' => qw( SCNDRV SCNEDT GIOSCN GIOCON ) ],
@@ -128,56 +174,68 @@ for my $i (0 .. $#subsystems) {
   $rank{$_} = $i for @mods;
 }
 
-opendir my $dh, $objdir or die "$objdir: $!";
-my @objs = sort grep { /\.OBJ\z/i } readdir $dh;
-die "$objdir: no objects\n" unless @objs;
+sub main ($srcdir = undef, $objdir = undef) {
+  die "usage: $0 SRCDIR OBJDIR\n" unless defined $objdir;
 
-my (%refs, %public);
-for my $o (@objs) {
-  my $mod = uc($o =~ s/\.OBJ\z//ir);
-  my ($ext, $pub) = read_omf("$objdir/$o");
-  $public{uc $_} = 1 for @$pub;
-  push $refs{uc $_}->@*, $mod for @$ext;
-}
+  opendir my $dh, $objdir or die "$objdir: $!\n";
+  my @objs = sort grep { /\.OBJ\z/i } readdir $dh;
+  die "$objdir: no objects\n" unless @objs;
 
-my $kinds = extrn_kinds($srcdir);
-my %groups;
-for my $sym (sort keys %refs) {
-  next if $public{$sym};
-  my @mods = sort { ($rank{$a} // 99) <=> ($rank{$b} // 99) || $a cmp $b } $refs{$sym}->@*;
-  my $group = defined $rank{$mods[0]} ? $subsystems[$rank{$mods[0]}][0] : 'Other';
-  my $k = $kinds->{$sym} // '?';
-  my $kind = $k =~ /^(?:NEAR|FAR|PROC)\z/ ? 'routine' : $k eq '?' ? '?' : "data ($k)";
-  push $groups{$group}->@*, [ original($sym), $kind, join ' ', sort @mods ];
-}
+  my (%refs, %public);
+  for my $o (@objs) {
+    my $mod = uc($o =~ s/\.OBJ\z//ir);
+    my ($ext, $pub) = read_omf("$objdir/$o");
+    $public{uc $_} = 1 for @$pub;
+    push $refs{uc $_}->@*, $mod for @$ext;
+  }
 
-my $total = 0;
-$total += $_->@* for values %groups;
-my $routines = grep { $_->[1] eq 'routine' } map { @$_ } values %groups;
+  my $kinds = extrn_kinds($srcdir);
+  my (%groups, @unknown);
+  for my $sym (sort keys %refs) {
+    next if $public{$sym};
+    my @mods = sort { ($rank{$a} // 99) <=> ($rank{$b} // 99) || $a cmp $b } $refs{$sym}->@*;
+    my $group = defined $rank{$mods[0]} ? $subsystems[$rank{$mods[0]}][0] : 'Other';
+    my $kind = eval { classify(original($sym), $kinds->{$sym}) };
+    unless(defined $kind) { push @unknown, $@; next }
+    push $groups{$group}->@*, [ original($sym), $kind, join ' ', sort @mods ];
+  }
 
-say "# Unresolved external symbols";
-say "";
-say "Generated by `make symbols` (`scripts/symbol-report`). Do not edit by hand.";
-say "";
-say "Upstream `edf82c2`, prepared by `scripts/prepare-tree` and assembled by JWasm: "
-  . scalar(@objs) . " modules. $total symbols are declared `EXTRN` but made `PUBLIC` "
-  . "by no module: $routines routines and " . ($total - $routines) . " data items. "
-  . "These are what the OEM layer in `src/oem/` must define.";
-say "";
-say "Names that `prepare-tree` renamed (for example `PUSHF` to `PUSHF_`) are shown by their upstream name.";
-say "";
-say "| Subsystem | Symbols |";
-say "| --- | --- |";
-for my $s (map { $_->[0] } @subsystems, ['Other']) {
-  next unless $groups{$s};
-  say "| $s | " . scalar($groups{$s}->@*) . " |";
-}
-for my $s (map { $_->[0] } @subsystems, ['Other']) {
-  next unless $groups{$s};
+  die "cannot classify unresolved symbols:\n" . join '', map { "  $_" } @unknown
+    if @unknown;
+
+  my $total = 0;
+  $total += $_->@* for values %groups;
+  my $routines = grep { $_->[1] eq 'routine' } map { @$_ } values %groups;
+  my $data     = grep { $_->[1] =~ /^data / } map { @$_ } values %groups;
+
+  say "# Unresolved external symbols";
   say "";
-  say "## $s";
+  say "Generated by `make symbols` (`scripts/symbol-report`). Do not edit by hand.";
   say "";
-  say "| Symbol | Kind | Referenced by |";
-  say "| --- | --- | --- |";
-  say "| `$_->[0]` | $_->[1] | $_->[2] |" for sort { $a->[0] cmp $b->[0] } $groups{$s}->@*;
+  say "Upstream `edf82c2`, prepared by `scripts/prepare-tree` and assembled by JWasm: "
+    . scalar(@objs) . " modules. $total symbols are declared `EXTRN` but made `PUBLIC` "
+    . "by no module: $routines routines and $data data items. "
+    . "These are what the OEM layer in `src/oem/` must define.";
+  say "";
+  say "Names that `prepare-tree` renamed (for example `PUSHF` to `PUSHF_`) are shown by their upstream name.";
+  say "";
+  say "| Subsystem | Symbols |";
+  say "| --- | --- |";
+  for my $s (map { $_->[0] } @subsystems, ['Other']) {
+    next unless $groups{$s};
+    say "| $s | " . scalar($groups{$s}->@*) . " |";
+  }
+  for my $s (map { $_->[0] } @subsystems, ['Other']) {
+    next unless $groups{$s};
+    say "";
+    say "## $s";
+    say "";
+    say "| Symbol | Kind | Referenced by |";
+    say "| --- | --- | --- |";
+    say "| `$_->[0]` | $_->[1] | $_->[2] |" for sort { $a->[0] cmp $b->[0] } $groups{$s}->@*;
+  }
 }
+
+main(@ARGV) unless caller;
+
+1;

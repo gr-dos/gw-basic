@@ -50,11 +50,13 @@ Upstream does not assemble with any available assembler as published. `scripts/p
 
 With these rules, all 34 modules assemble with GR-DOS's JWasm (`-Zm -Zj -fpc`) without errors. One warning remains: `SCNDRV.ASM(2284)` uses the text macro `SCROL2` before it is defined. M1 will check whether that changes the generated code.
 
+`t/prepare-tree.t` tests each rule on small examples, including text inside quotes and comments, which no rule touches. `t/golden/` holds the expected `PREPARE.LOG` and a SHA-256 of every prepared file, and `make check` fails if the prepared tree differs from it, so any change to the output shows up in review. `make golden` updates it after a deliberate change.
+
 The rules are meant to change no generated code, only spelling. That has not been proved yet. M1's MASM reference build and M2's byte comparison are where it gets checked. MASM 5.10 may need its own subset of these rules, or more.
 
 ## What is missing: the OEM layer
 
-`make symbols` assembles every module and lists each symbol that some module declares `EXTRN` but no module makes `PUBLIC`. The result is [`symbols.md`](symbols.md): **63 routines, and no data**. `make check` regenerates the report and also links every object with `wlink`. It fails unless the linker's undefined references are exactly the report's 63.
+`make symbols` assembles every module and lists each symbol that some module declares `EXTRN` but no module makes `PUBLIC`. The result is [`symbols.md`](symbols.md): **63 routines, and no data**. `make check` regenerates the report and also links every object with `wlink`. It fails unless the linker's undefined references are exactly the report's 63, and also fails on any other linker error or warning (`scripts/trial-link`).
 
 This replaces the rough text scan in the first draft of the design, which counted 219 symbols. The other 156 are defined, but by macros the text scan could not see:
 

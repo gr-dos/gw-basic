@@ -21,7 +21,8 @@ pins.
 
 ```sh
 make          # prepare build/src, assemble all 34 modules, write docs/symbols.md
-make check    # upstream/ is unmodified; docs/symbols.md is current and agrees with a trial link
+make check    # tests pass; upstream/ is unmodified; build/src matches t/golden/;
+              # docs/symbols.md is current and agrees with a trial link
 ```
 
 ## License

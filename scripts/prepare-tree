@@ -2,7 +2,10 @@
 
 use 5.042;
 use warnings;
+use Cwd qw( abs_path );
+use File::Basename qw( basename dirname );
 use File::Path qw( make_path remove_tree );
+use File::Spec;
 
 # ABSTRACT: Prepare an assemblable copy of the upstream GW-BASIC source
 
@@ -85,11 +88,22 @@ instruction (C<2E A5>).
 
 =back
 
+=head1 DESTINATION
+
+DESTDIR is deleted and rewritten on every run, so it is checked first. It
+must not be the checkout itself or one of its ancestors, and inside the
+checkout it must be under C<build/>. If it exists it must be a directory
+that is empty or carries the marker file C<.prepare-tree>, which this script
+writes into every tree it makes. Anything else is refused and nothing is
+deleted.
+
+C<PREPARE.LOG> is written last, through a temporary file and a rename, so
+its presence means every other file was written in full.
+
 =cut
 
-my $root = do { my $d = $0 =~ s{/[^/]*$}{}r; "$d/.." };
-my $src  = "$root/upstream";
-my $dest = shift // "$root/build/src";
+my $root = abs_path(dirname(__FILE__) . '/..');
+my $MARKER = '.prepare-tree';
 
 my @insn = qw( PUSHF IDIV INT NEG LOOP FDIV FCOMP FADD FSUB FFREE );
 my @dirv = qw( NAME OPTION FOR WHILE GOTO INSTR );
@@ -105,10 +119,10 @@ my $no_id_before = qr/(?<![\w?\$\@])/;
 my $no_id_after  = qr/(?![\w?\$\@])/;
 
 
-my @log;
-my %count;
+# The change log for PREPARE.LOG. Package variables, so the tests can read them.
+our (@log, %count);
 
-sub note ($file, $line, $rule, $old, $new) {
+sub log_change ($file, $line, $rule, $old, $new) {
   return if $old eq $new;
   push @log, "$file($line) $rule: $old => $new";
   $count{$rule}++;
@@ -163,7 +177,7 @@ sub rewrite_line ($file, $n, $line) {
     my ($sp, $arg, $end) = ($1, $2, $3);
     $first = 'R2';
     $tail  = "$sp$arg,${arg}_$end";
-    note($file, $n, 'r-to-r2', "R $arg", "R2 $arg,${arg}_");
+    log_change($file, $n, 'r-to-r2', "R $arg", "R2 $arg,${arg}_");
   }
   elsif($ufirst eq 'R2' && $tail =~ /^(\s+$id\s*,)(.*)$/s) {
     $tail = $1 . rename_in($2, \%sym);
@@ -184,19 +198,24 @@ sub rewrite_line ($file, $n, $line) {
   }
 
   $code = "$label$ws$first$tail";
-  note($file, $n, 'rename', trim($orig), trim($code))
+  log_change($file, $n, 'rename', trim($orig), trim($code))
     unless $orig eq $code || $code =~ /\bR2\b/ && $orig =~ /^\s*R\s/;
 
   # DB OFFSET X  ->  DB LOW (OFFSET X);  MOV DL,OFFSET X  ->  MOV DL,LOW (OFFSET X)
   my $before = $code;
   my $sym_amp = qr/[A-Za-z_?\$\@&][\w?\$\@&]*/;
-  $code =~ s/\bDB(\s+)OFFSET\s+($sym_amp)/DB$1LOW (OFFSET $2)/i
-    or $code =~ s/(\b(?:MOV|CMP|ADD|SUB|AND|OR|XOR|TEST)\s+(?:AL|AH|BL|BH|CL|CH|DL|DH)\s*,\s*)OFFSET\s+($sym_amp)/$1LOW (OFFSET $2)/i;
-  note($file, $n, 'byte-offset', trim($before), trim($code));
+  $code = outside_quotes($code, sub ($t) {
+    $t =~ s/(?<![\w?\$\@&])DB(\s+)OFFSET\s+($sym_amp)/DB$1LOW (OFFSET $2)/i
+      or $t =~ s/((?<![\w?\$\@&])(?:MOV|CMP|ADD|SUB|AND|OR|XOR|TEST)\s+(?:AL|AH|BL|BH|CL|CH|DL|DH)\s*,\s*)OFFSET\s+($sym_amp)/$1LOW (OFFSET $2)/i;
+    $t;
+  });
+  log_change($file, $n, 'byte-offset', trim($before), trim($code));
 
   $before = $code;
-  $code =~ s/\bMOVS(\s+)\?CSLAB\s*,\s*WORD\s+PTR\s+\?CSLAB/MOVS$1WORD PTR ES:[DI],WORD PTR CS:[SI]/i;
-  note($file, $n, 'movs-cs', trim($before), trim($code));
+  $code = outside_quotes($code, sub ($t) {
+    $t =~ s/(?<![\w?\$\@&])MOVS(\s+)\?CSLAB\s*,\s*WORD\s+PTR\s+\?CSLAB$no_id_after/MOVS$1WORD PTR ES:[DI],WORD PTR CS:[SI]/ir;
+  });
+  log_change($file, $n, 'movs-cs', trim($before), trim($code));
 
   return $code . $comment;
 }
@@ -208,8 +227,15 @@ sub slurp ($path) {
 }
 
 sub spew ($path, $data) {
-  open my $fh, '>:raw', $path or die "$path: $!";
-  print $fh $data;
+  open my $fh, '>:raw', $path or die "$path: $!\n";
+  print $fh $data or die "$path: $!\n";
+  close $fh or die "$path: $!\n";
+}
+
+# Write $path through a temporary file, so it appears only when complete.
+sub spew_atomic ($path, $data) {
+  spew("$path.tmp", $data);
+  rename "$path.tmp", $path or die "$path: $!\n";
 }
 
 sub prepare ($name, $data) {
@@ -241,7 +267,7 @@ sub marker_equate ($lines) {
   die "BINTRP.H: ?&s macro / &endm not found\n" unless defined $i;
   my $eol = $lines->[$i] =~ /(\r?\n)$/ ? $1 : '';
   splice @$lines, $i, 2, "?&s = 1$eol";
-  note('BINTRP.H', $i + 1, 'marker-equate', '?&s macro / &endm', '?&s = 1');
+  log_change('BINTRP.H', $i + 1, 'marker-equate', '?&s macro / &endm', '?&s = 1');
 }
 
 # Move "NAME=expr" below the definitions it uses (files in %forward_files).
@@ -277,35 +303,77 @@ sub forward_equate ($file, $lines) {
     my $text = trim(scalar((split_comment($lines->[$from]))[0]));
     my ($moved) = splice @$lines, $from, 1;
     splice @$lines, $to, 0, $moved;    # $to now indexes the line after its last dependency
-    note($file, $from + 1, 'forward-equate', $text, 'moved below line ' . ($to + 1));
+    log_change($file, $from + 1, 'forward-equate', $text, 'moved below line ' . ($to + 1));
   }
   die "$file: forward-equate did not settle\n";
 }
 
-remove_tree($dest);
-make_path($dest);
-
-opendir my $dh, $src or die "$src: $!";
-my @files = sort grep { -f "$src/$_" } readdir $dh;
-
-for my $f (@files) {
-  next if $f =~ /\.md$/ || $f eq '.gitignore';
-  my $data = slurp("$src/$f");
-  if($f =~ /\.ASM$/ || $f =~ /\.H$/ || $f eq 'GIO86U' || $f eq 'MSDOSU') {
-    next if $f eq 'MATH1.ASM' || $f eq 'MATH2.ASM';
-    $data = prepare($f, $data);
+# The canonical absolute form of $path, which need not exist yet.
+sub canonical ($path) {
+  my $p = File::Spec->rel2abs($path) =~ s{(?<=.)/+\z}{}r;
+  my @tail;
+  until(-e $p || -l $p) {
+    my $base = basename($p);
+    die "$path: '.' and '..' are not allowed below a missing directory\n"
+      if $base eq '.' || $base eq '..';
+    unshift @tail, $base;
+    $p = dirname($p);
   }
-  spew("$dest/$f", $data);
+  my $abs = abs_path($p) // die "$path: $!\n";
+  return join '/', $abs eq '/' ? '' : $abs, @tail;
 }
 
-my $math1 = slurp("$src/MATH1.ASM") =~ s/\0+\z//r;
-my $math2 = slurp("$src/MATH2.ASM");
-$math1 .= "\r\n" unless $math1 =~ /\n\z/;
-note('MATH.ASM', 0, 'join-math', 'MATH1.ASM + MATH2.ASM', 'MATH.ASM');
-spew("$dest/MATH.ASM", prepare('MATH.ASM', $math1 . $math2));
+# Die unless $dest is safe to delete and rewrite (see DESTINATION).
+sub check_dest ($dest, $checkout = $root) {
+  my $abs = canonical($dest);
+  my $top = canonical($checkout);
+  die "$dest: refusing to overwrite the checkout or a directory above it\n"
+    if $abs eq $top || index("$top/", "$abs/") == 0 || $abs eq '';
+  die "$dest: inside the checkout, the destination must be under build/\n"
+    if index($abs, "$top/") == 0 && index($abs, "$top/build/") != 0;
+  return $abs unless -e $abs || -l $abs;
+  die "$dest: not a directory\n" if -l $abs || !-d $abs;
+  opendir my $dh, $abs or die "$dest: $!\n";
+  my @entries = grep { $_ ne '.' && $_ ne '..' } readdir $dh;
+  die "$dest: not empty and not made by prepare-tree (no $MARKER); refusing to delete it\n"
+    if @entries && !-f "$abs/$MARKER";
+  return $abs;
+}
 
-open my $log, '>', "$dest/PREPARE.LOG" or die $!;
-say $log $_ for @log;
-say $log "";
-say $log sprintf "%-14s %d", "$_:", $count{$_} for sort keys %count;
-close $log;
+sub main ($dest = "$root/build/src", $src = "$root/upstream") {
+  @log = ();
+  %count = ();
+  my $abs = check_dest($dest);
+
+  remove_tree($abs, { error => \my $err }) if -e $abs;
+  die "$dest: cannot delete: " . join(', ', map { values %$_ } @$err) . "\n"
+    if $err && @$err;
+  make_path($abs);
+  spew("$abs/$MARKER", "Made by scripts/prepare-tree, which deletes and rewrites this directory.\n");
+
+  opendir my $dh, $src or die "$src: $!\n";
+  my @files = sort grep { -f "$src/$_" } readdir $dh;
+
+  for my $f (@files) {
+    next if $f =~ /\.md$/ || $f eq '.gitignore';
+    my $data = slurp("$src/$f");
+    if($f =~ /\.ASM$/ || $f =~ /\.H$/ || $f eq 'GIO86U' || $f eq 'MSDOSU') {
+      next if $f eq 'MATH1.ASM' || $f eq 'MATH2.ASM';
+      $data = prepare($f, $data);
+    }
+    spew("$abs/$f", $data);
+  }
+
+  my $math1 = slurp("$src/MATH1.ASM") =~ s/\0+\z//r;
+  my $math2 = slurp("$src/MATH2.ASM");
+  $math1 .= "\r\n" unless $math1 =~ /\n\z/;
+  log_change('MATH.ASM', 0, 'join-math', 'MATH1.ASM + MATH2.ASM', 'MATH.ASM');
+  spew("$abs/MATH.ASM", prepare('MATH.ASM', $math1 . $math2));
+
+  spew_atomic("$abs/PREPARE.LOG", join '', map { "$_\n" } @log, '',
+    map { sprintf "%-14s %d", "$_:", $count{$_} } sort keys %count);
+}
+
+main(@ARGV) unless caller;
+
+1;
