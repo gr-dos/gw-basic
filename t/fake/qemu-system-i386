@@ -4,7 +4,8 @@
 # listens on the -qmp unix socket and speaks enough QMP: the greeting,
 # qmp_capabilities, send-key (appended as JSON lines to FAKE_QEMU_KEYS)
 # and pmemsave (the file is filled with FAKE_QEMU_TEXT, as character and
-# attribute pairs, then blanks). It writes its pid to FAKE_QEMU_PID.
+# attribute pairs, then blanks). It writes its pid to FAKE_QEMU_PID, and
+# its arguments, one a line, to FAKE_QEMU_ARGS.
 #
 #   FAKE_QEMU=silent      accept the connection, never send the greeting
 #   FAKE_QEMU=mute        greet and answer qmp_capabilities, then go silent
@@ -20,6 +21,7 @@ use JSON::PP;
 my ($sock) = map { /^unix:([^,]+)/ ? $1 : () } @ARGV or die "fake qemu: no -qmp unix socket\n";
 my $mode = $ENV{FAKE_QEMU} // '';
 if(my $f = $ENV{FAKE_QEMU_PID}) { open my $fh, '>', $f or die; print $fh $$; close $fh }
+if(my $f = $ENV{FAKE_QEMU_ARGS}) { open my $fh, '>', $f or die; print $fh "$_\n" for @ARGV; close $fh }
 
 my $srv = IO::Socket::UNIX->new(Local => $sock, Listen => 1) or die "$sock: $!\n";
 my $c = $srv->accept or die "accept: $!\n";

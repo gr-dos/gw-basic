@@ -46,6 +46,20 @@ subtest 'types, presses and reads the screen' => sub {
   ok gone($pid), 'stop kills and reaps qemu';
 };
 
+subtest 'drives and COM1' => sub {
+  my $dir = tempdir(CLEANUP => 1);
+  local $ENV{FAKE_QEMU_ARGS} = "$dir/args";
+  my $vm = DosVM->new(dir => $dir, floppy_a => 'a.img', floppy_b => 'b.img', hd => 'c.img',
+    hd_chs => [ 40, 16, 63 ], serial => "$dir/com1.log", timeout => 1);
+  my $args = join ' ', split /\n/, read_file("$dir/args");
+  like $args, qr/-drive if=floppy,index=0,format=raw,readonly=on,file=a\.img /, 'A: read-only';
+  like $args, qr/-drive if=floppy,index=1,format=raw,file=b\.img /, 'B:';
+  like $args, qr/-drive if=none,id=hd0,format=raw,file=c\.img -device ide-hd,drive=hd0,bus=ide\.0,cyls=40,heads=16,secs=63,bios-chs-trans=none /,
+    'C: with its geometry, untranslated';
+  like $args, qr/-serial file:\Q$dir\E\/com1\.log /, 'COM1 to a file';
+  $vm->stop;
+};
+
 subtest 'no greeting' => sub {
   my $t = time;
   my ($vm, $err, $pid, $dir) = start(FAKE_QEMU => 'silent');

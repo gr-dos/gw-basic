@@ -21,9 +21,12 @@ use Time::HiRes qw( sleep time );
 =head1 DESCRIPTION
 
 Boots QEMU (C<qemu-system-i386>, PC machine, 640 KB, no display) from
-FLOPPY_A, opened read-only so the image is never changed, with FLOPPY_B as
-drive B:. It is driven over QMP, QEMU's JSON control protocol, through a
-socket in DIR. QEMU's own messages go to F<DIR/qemu.log>.
+FLOPPY_A, opened read-only so the image is never changed. Optionally,
+FLOPPY_B is drive B:, HD a raw hard disk image, the first IDE disk, of
+geometry HD_CHS (cylinders, heads, sectors; the BIOS reports it
+untranslated), and COM1's output is written to the file SERIAL. It is driven over QMP,
+QEMU's JSON control protocol, through a socket in DIR. QEMU's own
+messages go to F<DIR/qemu.log>.
 
 Every exchange with QEMU has a deadline, C<timeout> seconds (default 10):
 the greeting, each command and its reply. If QEMU misses one, the call
@@ -73,11 +76,16 @@ END { local $?; kill 'KILL', $_ for keys %live; waitpid $_, 0 for keys %live }  
 
 sub new ($class, %args) {
   my $dir = $args{dir} // die "dir required\n";
+  die "hd needs hd_chs, [cylinders, heads, sectors]\n" if $args{hd} && @{ $args{hd_chs} // [] } != 3;
   my $sock = "$dir/qmp.sock";
   unlink $sock;
   my @cmd = ('qemu-system-i386', '-M', 'pc', '-m', '1', '-display', 'none',
     '-drive', "if=floppy,index=0,format=raw,readonly=on,file=$args{floppy_a}",
     ($args{floppy_b} ? ('-drive', "if=floppy,index=1,format=raw,file=$args{floppy_b}") : ()),
+    ($args{hd} ? ('-drive', "if=none,id=hd0,format=raw,file=$args{hd}", '-device',
+      'ide-hd,drive=hd0,bus=ide.0,' . join(',', map { "$_->[0]=$_->[1]" } [ cyls => $args{hd_chs}[0] ],
+        [ heads => $args{hd_chs}[1] ], [ secs => $args{hd_chs}[2] ]) . ',bios-chs-trans=none') : ()),
+    ($args{serial} ? ('-serial', "file:$args{serial}") : ()),
     '-boot', 'a', '-qmp', "unix:$sock,server=on,wait=off");
   open my $log, '>', "$dir/qemu.log" or die "$dir/qemu.log: $!";
   my $pid = fork // die "fork: $!";
