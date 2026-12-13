@@ -1,0 +1,80 @@
+#!/usr/bin/env perl
+
+use 5.042;
+use warnings;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use DosVM;
+use OutDir qw( reset_outdir );
+
+# ABSTRACT: Start GW-BASIC under GR-DOS in QEMU and run PRINT 2+2
+
+=head1 SYNOPSIS
+
+ scripts/smoke-test GWBASIC.EXE OUTDIR     (e.g. build/GWBASIC.EXE build/smoke)
+
+=head1 DESCRIPTION
+
+The M1a gate (docs/DESIGN.md): QEMU boots GR-DOS's pinned 360 KB floppy,
+unchanged, as A: (C<scripts/fetch-grdos-image>), with GWBASIC.EXE on a
+blank 1.44 MB floppy as B:. Then, typing at the keyboard and reading the
+screen (C<scripts/lib/DosVM.pm>):
+
+=over 4
+
+=item 1. C<B:> and C<GWBASIC> at the DOS prompt; the interpreter must show C<Ok>;
+
+=item 2. C<PRINT 2+2>, which must print C<4> and C<Ok> again;
+
+=item 3. C<SYSTEM>, which must return to the DOS prompt.
+
+=back
+
+Each step's screen is saved in OUTDIR as F<1-ok.txt>, F<2-print.txt> and
+F<3-system.txt>, and the last screen as F<fail.txt> if a step fails. Needs
+C<qemu-system-i386> and mtools.
+
+=cut
+
+die "usage: $0 GWBASIC.EXE OUTDIR\n" unless @ARGV == 2;
+my ($exe, $out) = @ARGV;
+-f $exe or die "$exe: not found\n";
+$out = reset_outdir($out, 'smoke-test');
+
+chomp(my $floppy_a = qx{"$FindBin::Bin/fetch-grdos-image"});
+die "fetch-grdos-image failed\n" if $? || !-f $floppy_a;
+
+my $floppy_b = "$out/b.img";
+system('mformat', '-C', '-f', 1440, '-i', $floppy_b, '::') == 0 or die "mformat failed\n";
+system('mcopy', '-i', $floppy_b, $exe, '::GWBASIC.EXE') == 0 or die "mcopy failed\n";
+
+sub save ($name, $text) {
+  open my $fh, '>', "$out/$name" or die "$out/$name: $!\n";
+  print $fh "$text\n" or die;
+  close $fh or die;
+}
+
+my $vm = DosVM->new(dir => $out, floppy_a => $floppy_a, floppy_b => $floppy_b);
+my $step = 'boot';
+my $ok = eval {
+  $vm->wait_for(qr/^A:\\>/m, 60);
+
+  $step = 'start GW-BASIC';
+  $vm->type("B:\nGWBASIC\n");
+  save('1-ok.txt', $vm->wait_for(qr/^Ok\s*$/m, 30));
+
+  $step = 'PRINT 2+2';
+  $vm->type("PRINT 2+2\n");
+  save('2-print.txt', $vm->wait_for(qr/^PRINT 2\+2\s*\n 4\s*\nOk\s*$/mi, 10));
+
+  $step = 'SYSTEM';
+  $vm->type("SYSTEM\n");
+  save('3-system.txt', $vm->wait_for(qr/^SYSTEM\s*\n(?:\s*\n)*B:\\>/mi, 10));
+  1;
+};
+if(!$ok) {
+  my $err = $@;
+  save('fail.txt', eval { $vm->screen } // '(no screen)');
+  die "smoke test FAILED at step '$step': $err";
+}
+say "smoke test: OK (screens in $out)";
