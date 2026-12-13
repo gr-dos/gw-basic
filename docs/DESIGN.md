@@ -125,7 +125,8 @@ As built in M1b (`scripts/run-tests`, `scripts/lib/Harness.pm`):
 - **Markers.** Every marker holds the run's own id, `GWB-` and eight random hex digits. `RUN.BAT` sends `ID START NAME` before each test, then `ID RESULT NAME`, the file and `ID END NAME`; or `ID NO-RESULT NAME`; and `ID DONE` at the end. A test cannot know the id, so a result holding marker-like lines cannot end its own report or the run (`tests/bas/MARKERS.BAS`).
 - **Order.** The host reads the COM1 log in order: `START`, then a report, for each test in turn, then `DONE` and nothing after. A log cut off partway is still coming. Anything else is malformed, and the run fails.
 - **Isolation.** Each test runs in its own directory, `C:\T\NAME`, with `NAME.BAS` and its fixtures (the files in `tests/bas/NAME/`, read-only), so no test sees another's files (`ISO_A`, `ISO_B`). If an old `RESULT.TXT` cannot be removed, `RUN.BAT` sends `ID STALE NAME` and does not run the test.
-- **Hung tests.** A test that has not reported 20 seconds after its `START` fails as hung. The host stops it so the other tests still run, but only while it is still running: it types Ctrl-C, waits for BASIC's `Break in` and `Ok`, and only then types `SYSTEM`. The prompt must be new: the screen or cursor must have changed since Ctrl-C was typed, and the cursor must be at the start of the line under `Ok`, so an old prompt, or one a program printed, does not count. If the test reports meanwhile, nothing is typed. If COM1 moves on after Ctrl-C, up to the moment before `SYSTEM`, or `Ok` does not come, the keys may have gone elsewhere, and the run stops there and fails. Nothing is typed while tests pass.
+- **Hung tests.** A test that has not reported 20 seconds after its `START` fails as hung. The host stops it so the other tests still run, but only while it is still running: it types Ctrl-C, waits for BASIC's `Break in` and `Ok`, and only then types `SYSTEM`. The prompt must be new: the screen or cursor must have changed since Ctrl-C was typed, and the cursor must be at the start of the line under `Ok`, so an old prompt, or one a program printed, does not count. If the test reports meanwhile, nothing is typed. If COM1 moves on after Ctrl-C, up to the moment before `SYSTEM`, or `Ok` does not come, the keys may have gone elsewhere, and the run stops there and fails. Nothing is typed while tests pass. In a graphics mode the screen is read as GW-BASIC drew it, by matching each 8×8 cell against the BIOS's font (`DosVM::screen`, `Snap::screen_text`), so a hung graphics test is stopped the same way (`tests/harness/GHANG.BAS`).
+- **Screens.** A test saves a screen by `BSAVE`: video memory (`SNAP.SCR`, B800:0000, 16 KB) and the BIOS's video state (`SNAP.VID`, 0040:0049, 30 bytes, which hold the mode and the CGA's colour select register). After the run the host copies them out of the C: image, draws the screen as the CGA shows it, 640×400 (`scripts/lib/Snap.pm`), and compares that pixel for pixel with a golden PNG, `tests/bas/NAME-SNAP.png`; if they differ it writes a picture of where. A screen without a golden fails, and so does a golden without a screen.
 - **Failure tests.** `make harness-test` runs `tests/harness/`, tests that fail on purpose: a wrong result, no result, a stale read-only result that would otherwise pass, two that never end, then one that passes. It checks each is reported as it should be. `t/harness.t` covers the races and other failures against a stand-in VM: a test that reports during recovery, QEMU exiting, malformed logs.
 
 The transport is text. `TYPE` stops at the first Ctrl-Z, and results are compared as text with CR LF made LF. A result cannot show a file's exact bytes or length; a test that needs those prints them, in hex say, or the host reads the file from the image.
@@ -154,7 +155,7 @@ Tests use the layout the full distribution ships with. QEMU boots the frozen 360
 | Interpreter smoke | Starts, `PRINT 2+2` to a result file, exits with `SYSTEM` | Floppy `A:` + HD image `C:`, harness reports on COM1 |
 | Language corpus | Features marked "in" in the feature matrix | `tests/*.BAS` with golden output files, diffed |
 | File I/O | `SAVE`/`LOAD` (tokenised and `,A`), `OPEN`/`PRINT #`/`INPUT #`, random files | Corpus programs that write and read back from disk |
-| Screen and sound | `SCREEN 1/2`, `PSET`, `LINE`, `PLAY`, `SOUND` | Screenshot compare in QEMU; manual on hardware |
+| Screen and sound | `SCREEN 1/2`, `PSET`, `LINE`, `PLAY`, `SOUND` | Screens saved by the test, compared with reviewed golden pictures, and `POINT` and `SCREEN()` in its result, in QEMU; manual on hardware |
 | Hardware | Real 8088 PC/XT or clone, CGA/MDA | Manual checklist each release |
 
 The corpus can borrow programs from period books that are freely licensed, but each one needs its provenance recorded.
@@ -203,6 +204,19 @@ The milestones follow GR-DOS's M0 to M2 sequence, then add the run, package and 
 - `MARKERS`, `ISO_A` and `ISO_B`, and `FIXTURE` test the harness itself: marker-like results, isolation, and fixtures.
 
 All pass with both the Linux and the MASM/LINK executables, and CI runs them and `make harness-test`. File and device I/O needed no OEM code: Microsoft's `MSDOSU` and `GIODSK` do it through DOS's FCB calls, which GR-DOS handles.
+
+**M1c status:** done. `src/oem/OEMGRP.ASM` implements the graphics routines for the CGA's 320×200 and 640×200 modes, and draws text there. `OEMSCN` switches modes for `SCREEN` and sets the palette for `COLOR`, as on the IBM PC (`docs/oem-interface.md`, "This build"). The harness compares saved screens with golden pictures ("Screens", above). There is no IBM PC to take reference screenshots from, so each golden was checked by eye when it was made. Each test also checks points and characters with `POINT` and `SCREEN()` in its result. `tests/bas/` gained the graphics corpus:
+
+- `GPOINT`: `PSET`, `PRESET` and `POINT`, colours, corners, points off the screen, and the errors for colours a mode lacks.
+- `GLINE`: `LINE`, boxes, filled boxes, `LINE -(x,y)`, and a line off the screen.
+- `GCIRCLE`: `CIRCLE` at each mode's aspect, arcs, sectors, ellipses, circles off the edge.
+- `GPAINT`: `PAINT` around a hole, into a concave shape's pockets, and from a border point.
+- `GDRAW`: `DRAW`'s moves, `B` and `N`, `A`, `S`, `C`, `X` and `=`.
+- `GGETPUT`: `GET` and `PUT` with each action, at places off a byte boundary, and a `PUT` that does not fit.
+- `GCOLOR`: the background and palettes, `SCREEN 1,1` without colour burst, and `COLOR` refused in `SCREEN 2`.
+- `GTEXT`: text in 40 and 80 columns, `SCREEN()`, scrolling, `CLS`, the key line, `WIDTH`, and `SCREEN` statements refused.
+
+One behaviour in the corpus differs from later GW-BASIC, and it is this source's own: a line off the screen has each end moved onto it separately, and so changes slope (GENGRP.ASM, `DOGRPH`).
 
 ## Decisions
 

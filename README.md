@@ -5,11 +5,12 @@ for 8086/8088 DOS and packaged for the full GR-DOS distribution
 ([gr-dos/gr-dos](https://github.com/gr-dos/gr-dos)). Tracked in
 [#1](https://github.com/gr-dos/gw-basic/issues/1).
 
-**Status:** milestone M1b. `make` builds a `GWBASIC.EXE` that starts under
-GR-DOS, shows `Ok`, runs `PRINT 2+2`, and runs programs from disk that
-read and write files. Its machine-specific OEM layer
-([63 routines](docs/symbols.md), in `src/oem/`) has an 80×25 text screen and
-the keyboard; graphics, sound, serial ports and printers are stubs so far.
+**Status:** milestone M1c. `make` builds a `GWBASIC.EXE` that starts under
+GR-DOS, shows `Ok`, runs `PRINT 2+2`, runs programs from disk that read and
+write files, and draws in the CGA's graphics modes. Its machine-specific OEM
+layer ([63 routines](docs/symbols.md), in `src/oem/`) has an 80×25 text
+screen, `SCREEN 1` and `2` graphics with text, and the keyboard; sound,
+serial ports and printers are stubs so far.
 
 - [docs/DESIGN.md](docs/DESIGN.md): goals, build architecture, milestones
 - [docs/provenance.md](docs/provenance.md): where the source and tools come from, and what was changed to assemble it
@@ -31,7 +32,8 @@ make smoke    # boot GR-DOS in QEMU, start GWBASIC.EXE, run PRINT 2+2
 make oem-test # there too, test the screen, editor and keyboard: SCROLL,
               # LIST/RUN, scrolling, editing keys, COLOR, Ctrl-C, SYSTEM
 make run-tests # run tests/bas/*.BAS unattended from a C: disk; each result
-              # comes back on COM1 and must match its .OUT file
+              # comes back on COM1 and must match its .OUT file, and each
+              # screen a test saves must match its golden NAME-SNAP.png
 make harness-test # check the harness fails as it should, on tests/harness
 ```
 
