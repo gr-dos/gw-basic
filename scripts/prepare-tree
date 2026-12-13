@@ -95,6 +95,21 @@ C<CS:> override on the source. It becomes the explicit
 C<MOVS WORD PTR ES:[DI],WORD PTR CS:[SI]>, which encodes the same
 instruction (C<2E A5>).
 
+=item C<abs-extrn>
+
+Some constants (token values such as C<$ON>, error numbers such as
+C<ERRADV>, flag bits such as C<T_ON>, the queue size C<KYBQSZ>) are
+assigned with C<=> and made C<PUBLIC>, and other modules declare them
+C<EXTRN NAME:WORD> inside a C<DSEG> block. Every use is C<OFFSET NAME>, the
+value itself. Declared there, the value's fixup names C<DSEG> as its frame.
+Microsoft's LINK resolves such a fixup to the value regardless; Open
+Watcom's wlink refuses it (E2083), unless it packs C<DSEG> and C<CSEG> into
+one frame, which moves every C<DSEG> address. In a C<DSEG> block, the
+declaration of one of these constants becomes C<EXTRN NAME:ABS>, which
+gives the same value with no frame. The constants are listed by name; they
+are the C<PUBLIC> symbols without a segment that some module declares
+C<EXTRN> in C<DSEG>.
+
 =back
 
 =head1 DESTINATION
@@ -120,6 +135,12 @@ my @swit = qw( SHORT LENGTH LABEL );
 # MASM 5.10 directives written NAME DIRECTIVE, which take the place of a
 # macro call whose argument they are (quote-arg).
 my @named_dir = qw( INSTR );
+
+# Constants that are PUBLIC with no segment and declared EXTRN in DSEG
+# (abs-extrn).
+my @abs_extrn = qw( $COM2B $KEY2B $LIST $OFF $ON $PEN2B $STOP $STR2B
+  EQULTK ERRADV KYBQSZ PRMSIZ T_ON T_REQ T_STOP );
+my %abs_extrn = map { $_ => 1 } @abs_extrn;
 
 my %insn = map { $_ => 1 } @insn;
 my %sym  = map { $_ => 1 } @insn, @dirv;
@@ -240,6 +261,16 @@ sub rewrite_line ($file, $n, $line) {
   return $code . $comment;
 }
 
+# EXTRN NAME:WORD -> EXTRN NAME:ABS, in DSEG, for the constants in %abs_extrn.
+sub abs_extrn ($file, $n, $line) {
+  my ($code, $comment) = split_comment($line);
+  return $line unless $code =~ /^\s*EXTRN\s/i;
+  my $before = $code;
+  $code =~ s/$no_id_before($id)(\s*:\s*)$id/$abs_extrn{uc $1} ? "$1$2ABS" : $&/ge;
+  log_change($file, $n, 'abs-extrn', trim($before), trim($code));
+  return $code . $comment;
+}
+
 sub slurp ($path) {
   open my $fh, '<:raw', $path or die "$path: $!";
   local $/;
@@ -261,6 +292,7 @@ sub spew_atomic ($path, $data) {
 sub prepare ($name, $data) {
   my @lines = split /(?<=\n)/, $data;
   my $in_comment;
+  my $seg = '';    # the open segment, for abs-extrn
   my $n = 0;
   for my $line (@lines) {
     $n++;
@@ -275,7 +307,12 @@ sub prepare ($name, $data) {
       $in_comment = $delim unless index($after, $delim) >= 0;
       next;
     }
-    $line = rewrite_line($name, $n, $body) . $eol;
+    my $new = rewrite_line($name, $n, $body);
+    my ($code) = split_comment($new);
+    if($code =~ /^\s*($id)\s+SEGMENT\b/i) { $seg = uc $1 }
+    elsif($code =~ /^\s*$id\s+ENDS\b/i)   { $seg = '' }
+    elsif($seg eq 'DSEG')                 { $new = abs_extrn($name, $n, $new) }
+    $line = $new . $eol;
   }
   forward_equate($name, \@lines) if $forward_files{$name};
   marker_equate(\@lines)  if $name eq 'BINTRP.H';
