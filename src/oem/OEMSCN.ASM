@@ -405,7 +405,7 @@ OSPFUN	DB	0,0,0,0,0,0,0,1		; ^G beep
 ; FKYADV: ZF set: show the first set of function keys, return ZF clear.
 ; ZF clear: advance to the next set; there is only one, so return ZF set.
 FKYADV:	JNZ	FKYA9
-	MOV	OSFKTB+2,1
+	MOV	BYTE PTR OSFKTB+2,1
 	OR	SP,SP
 	RET
 FKYA9:	CMP	SP,SP
@@ -521,11 +521,11 @@ OSMODE:	PUSH	AX
 	MOV	AL,DL
 	CALL	OGINIT
 	MOV	CL,COLS
-	MOV	OSPAL,3FH
+	MOV	BYTE PTR OSPAL,3FH
 	CMP	DL,1
 	JNE	OSMOD1
 	MOV	CL,40
-	MOV	OSPAL,30H
+	MOV	BYTE PTR OSPAL,30H
 OSMOD1:	MOV	OSCOLS,CL
 	SHR	CL,1		; a key is 8 columns
 	SHR	CL,1
