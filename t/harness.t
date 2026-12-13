@@ -105,8 +105,9 @@ subtest 'results: malformed' => sub {
 
 # A stand-in VM: a screen, the keys typed, and hooks on each.
 package FakeVM {
-  sub new ($class, %a) { bless { screen => '', exited => 0, keys => [], %a }, $class }
+  sub new ($class, %a) { bless { screen => '', cursor => [ 0, 0 ], exited => 0, keys => [], %a }, $class }
   sub screen ($self) { $self->{on_screen} && $self->{on_screen}->($self); die "gone\n" if $self->{dead}; $self->{screen} }
+  sub cursor ($self) { $self->{on_cursor} && $self->{on_cursor}->($self); $self->{cursor}->@* }
   sub press ($self, @k) { push $self->{keys}->@*, join '+', @k; $self->{on_press} && $self->{on_press}->($self) }
   sub type ($self, $t) { push $self->{keys}->@*, $t; $self->{on_type} && $self->{on_type}->($self) }
   sub exited ($self) { $self->{exited} }
@@ -122,7 +123,10 @@ sub run_watch ($vm, %a) {
     nap => sub ($s) { $t += $s; $a{tick} && $a{tick}->($t) });
   return ($w, \%saved);
 }
+# The prompt a break leaves, the cursor under it.
 my $BREAK = "LOOPING\n\nBreak in 20\nOk\n\n1LIST   2RUN";
+my @UNDER = (4, 0);
+sub at_break ($vm) { $vm->{screen} = $BREAK; $vm->{cursor} = [@UNDER] }
 my $REST = log_of("$ID NO-RESULT A", "$ID START B", "$ID RESULT B", 'x', "$ID END B", "$ID DONE");
 
 subtest 'watch: all report' => sub {
@@ -136,8 +140,7 @@ subtest 'watch: all report' => sub {
 
 subtest 'watch: a hung test is stopped, and the rest run' => sub {
   $log = log_of("$ID START A");
-  my $vm = FakeVM->new(screen => 'LOOPING', on_press => sub ($vm) { $vm->{screen} = $BREAK },
-    on_type => sub ($vm) { $log .= $REST });
+  my $vm = FakeVM->new(screen => 'LOOPING', on_press => \&at_break, on_type => sub ($vm) { $log .= $REST });
   my ($w, $saved) = run_watch($vm);
   is_deeply $vm->{keys}, [ 'ctrl+c', "SYSTEM\n" ], 'Ctrl-C, then SYSTEM at Ok';
   is_deeply $w->{hung}, { A => 1 }, 'A hung';
@@ -172,7 +175,34 @@ subtest 'watch: no Ok after Ctrl-C' => sub {
   my $vm = FakeVM->new(screen => 'Terminate batch job (Y/N)?');
   my ($w) = run_watch($vm);
   is_deeply $vm->{keys}, [ 'ctrl+c' ], 'no SYSTEM';
-  like $w->{stopped}, qr/no Break and Ok from BASIC within 10 s of Ctrl-C/, 'stopped';
+  like $w->{stopped}, qr/no new Break and Ok from BASIC within 10 s of Ctrl-C/, 'stopped';
+};
+
+subtest 'watch: an old Break and Ok, already there before Ctrl-C' => sub {
+  $log = log_of("$ID START A");
+  my $vm = FakeVM->new;
+  at_break($vm);
+  my ($w) = run_watch($vm);
+  is_deeply $vm->{keys}, [ 'ctrl+c' ], 'no SYSTEM: Ctrl-C changed nothing';
+  like $w->{stopped}, qr/no new Break and Ok/, 'stopped';
+};
+
+subtest 'watch: a Break and Ok the program printed, the cursor elsewhere' => sub {
+  $log = log_of("$ID START A");
+  my $vm = FakeVM->new(screen => 'LOOPING',
+    on_press => sub ($vm) { $vm->{screen} = "Break in 20\nOk\nLOOPING"; $vm->{cursor} = [ 3, 0 ] });
+  my ($w) = run_watch($vm);
+  is_deeply $vm->{keys}, [ 'ctrl+c' ], 'no SYSTEM';
+  like $w->{stopped}, qr/no new Break and Ok/, 'stopped';
+};
+
+subtest 'watch: COM1 moves on just as the prompt comes' => sub {
+  $log = log_of("$ID START A");
+  my $vm = FakeVM->new(screen => 'LOOPING', on_press => \&at_break, on_cursor => sub ($vm) {
+    $log .= log_of("$ID NO-RESULT A") if $vm->{keys}->@* });
+  my ($w) = run_watch($vm);
+  is_deeply $vm->{keys}, [ 'ctrl+c' ], 'no SYSTEM';
+  like $w->{stopped}, qr/COM1 moved on after Ctrl-C/, 'stopped';
 };
 
 subtest 'watch: QEMU exits' => sub {

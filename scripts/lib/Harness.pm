@@ -67,10 +67,14 @@ one could not be removed. A test that never reported is left out.
 C<watch> polls the log until C<DONE> comes. A test that has not reported
 C<test_secs> after its C<START> has hung: its screen is saved as
 F<NAME-hung.txt> and it is stopped, so that the rest can run. Keys are
-typed only while the test is still running: Ctrl-C, then, once the
-screen shows BASIC's C<Break in> and C<Ok>, C<SYSTEM>. If the test
-reports meanwhile, nothing is typed and it is not hung. If the log moves
-on after Ctrl-C, or the prompt does not come within 10 seconds, the keys
+typed only while the test is still running: Ctrl-C, then, once BASIC
+waits at the prompt a break leaves, C<SYSTEM>. That prompt must be new:
+the screen or cursor (C<DosVM>'s C<cursor>) must have changed since
+before Ctrl-C, and the cursor must be at the start of the line under
+C<Break in N> and C<Ok>, so that an old prompt, or one the program
+printed, does not count. If the test reports meanwhile, nothing is typed
+and it is not hung. If the log moves on after Ctrl-C, up to the moment
+before C<SYSTEM>, or the prompt does not come within 10 seconds, the keys
 may have gone elsewhere, and the run stops there. It stops too if the log
 is malformed, QEMU exits, or C<limit> seconds pass; C<stopped> says why.
 
@@ -184,20 +188,31 @@ sub watch (%a) {
 # key was typed), or why it could not be done.
 sub _stop_test ($a, $n, $now, $nap) {
   my ($vm, $read) = @$a{qw( vm read )};
-  $a->{save}->("$n-hung.txt", eval { $vm->screen } // "(no screen: $@)");
+  my $screen = eval { $vm->screen } // "(no screen: $@)";
+  $a->{save}->("$n-hung.txt", $screen);
   my $log = $read->();
   return 'reported' if (results($log, $a->{id}, @{ $a->{names} })->{running} // '') ne $n;
+  my $before = eval { join "\n", $vm->screen, $vm->cursor } // return "screen: $@";
   eval { $vm->press('ctrl', 'c'); 1 } or return "Ctrl-C: $@";
   my $until = $now->() + 10;
   while(1) {
     $nap->(0.25);
     return 'COM1 moved on after Ctrl-C' if $read->() ne $log;
-    my $screen = eval { $vm->screen } // return "screen: $@";
-    last if $screen =~ /^Break in \d+\nOk$/m;
-    return 'no Break and Ok from BASIC within 10 s of Ctrl-C' if $now->() > $until;
+    my ($screen, $row, $col) = eval { ($vm->screen, $vm->cursor) } or return "screen: $@";
+    last if join("\n", $screen, $row, $col) ne $before && _at_break($screen, $row, $col);
+    return 'no new Break and Ok from BASIC within 10 s of Ctrl-C' if $now->() > $until;
   }
+  return 'COM1 moved on after Ctrl-C' if $read->() ne $log;
   eval { $vm->type("SYSTEM\n"); 1 } or return "SYSTEM: $@";
   return 'stopped';
+}
+
+# Whether BASIC waits at the prompt a break leaves: the cursor at the
+# start of the line under "Break in N" and "Ok".
+sub _at_break ($screen, $row, $col) {
+  my @line = split /\n/, $screen, -1;
+  return $col == 0 && $row >= 2 && ($line[ $row - 1 ] // '') eq 'Ok'
+    && ($line[ $row - 2 ] // '') =~ /\ABreak in \d+\z/;
 }
 
 1;

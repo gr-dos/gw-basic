@@ -42,6 +42,11 @@ C<pmemsave>: 25 lines, trailing blanks removed, control and non-ASCII
 characters shown as blanks. It assumes a colour text mode (CGA); the
 monochrome adapter's memory at B000:0000 is not read.
 
+=item C<cursor>
+
+The cursor's row and column, from 0, on the active display page, as the
+BIOS keeps them (its data area at 0040:0050 and 0040:0062).
+
 =item C<peek(ADDRESS, SIZE)>
 
 SIZE bytes of the guest's memory from physical ADDRESS.
@@ -174,6 +179,13 @@ sub screen ($self) {
   my $text = join '', map { substr($mem, $_ * 2, 1) } 0 .. 1999;
   $text =~ tr/\x00-\x1f\x7f-\xff/ /;
   return join "\n", map { substr($text, $_ * 80, 80) =~ s/\s+\z//r } 0 .. 24;
+}
+
+sub cursor ($self) {
+  my $bda = $self->peek(0x450, 0x13);
+  my $page = ord substr $bda, 0x12, 1;
+  my ($col, $row) = unpack 'CC', substr $bda, 2 * ($page & 7), 2;
+  return ($row, $col);
 }
 
 sub wait_for ($self, $re, $secs) {

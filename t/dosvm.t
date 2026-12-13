@@ -32,6 +32,9 @@ subtest 'types, presses and reads the screen' => sub {
   ok $vm, 'started' or return diag $err;
   is $vm->screen, "Ok\nB:\\>" . ("\n" x 23), 'screen: lines, trailing blanks dropped';
   is length $vm->peek(0x400, 16), 16, 'peek';
+  # The fake's memory is character, attribute 7, ...: at 0040:0050, page
+  # 0's column is 'O' and its row 7; at 0040:0062, the page, ' ' & 7 = 0.
+  is_deeply [ $vm->cursor ], [ 7, ord 'O' ], 'cursor: row, column of the active page';
   my $t = time;
   $vm->type("Aa1\n");
   $vm->press('ctrl', 'c');
