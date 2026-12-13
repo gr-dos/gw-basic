@@ -1,6 +1,8 @@
 # Check the vendored source and the M0 analysis (docs/DESIGN.md): upstream/
 # is byte-for-byte microsoft/GW-BASIC, every module assembles with GR-DOS's
-# JWasm, and docs/symbols.md is current and agrees with a trial link.
+# JWasm, and docs/symbols.md is current and agrees with a trial link. Then
+# build GWBASIC.EXE and run the M1a smoke test: under GR-DOS in QEMU it
+# reaches Ok and runs PRINT 2+2. Last, the OEM layer's own tests.
 
 name: ci
 
@@ -31,12 +33,35 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: build/tools
-          key: tools-ubuntu-24.04-${{ hashFiles('scripts/fetch-grdos', 'scripts/fetch-jwasm', 'scripts/fetch-watcom') }}
+          key: tools-ubuntu-24.04-${{ hashFiles('scripts/fetch-grdos', 'scripts/fetch-jwasm', 'scripts/fetch-watcom', 'scripts/fetch-grdos-image') }}
 
       - name: Fetch tools
         run: |
           scripts/fetch-jwasm
           scripts/fetch-watcom
+          scripts/fetch-grdos-image
 
       - name: Check
         run: make check
+
+      - name: Build
+        run: make gwbasic
+
+      - name: Install QEMU and mtools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 mtools
+
+      - name: Smoke test
+        run: make smoke
+
+      - name: OEM tests
+        run: make oem-test
+
+      - name: Screens
+        if: always()
+        run: |
+          for f in build/smoke/*.txt build/oem-test/*.txt; do
+            [ -f "$f" ] && { echo "== $f"; cat "$f"; }
+          done
+          true

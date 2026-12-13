@@ -1,0 +1,28 @@
+#!/bin/sh
+#
+# Download GR-DOS's frozen 360 KB boot floppy, at a pinned release and
+# SHA-256, for the QEMU tests (docs/DESIGN.md, Testing strategy). The image
+# is used unchanged, as drive A:. Prints its path on stdout. Reuses an
+# existing download whose hash matches.
+#
+# usage: scripts/fetch-grdos-image [DESTDIR]     (default: build/tools)
+
+set -eu
+
+version=0.09
+asset=gr-dos-$version-360k.img
+sha256=c53fc54ff0cba7dcc41c5c088c3490a8990d862596aa527c651fd32a26526e59
+url=https://github.com/gr-dos/gr-dos/releases/download/v$version/$asset
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+dest=${1:-"$root/build/tools"}
+img="$dest/$asset"
+
+if ! { [ -f "$img" ] && echo "$sha256  $img" | sha256sum -c --status; }; then
+  mkdir -p "$dest"
+  curl -fsSL -o "$img.tmp" "$url"
+  echo "$sha256  $img.tmp" | sha256sum -c --quiet
+  mv "$img.tmp" "$img"
+fi
+
+echo "$img"

@@ -1,0 +1,205 @@
+#!/usr/bin/env perl
+
+use 5.042;
+use warnings;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use GrDos qw( boot_grdos save_screen );
+use OutDir qw( reset_outdir );
+use Time::HiRes qw( sleep );
+
+# ABSTRACT: Test the OEM layer: GW-BASIC's screen, editor and keyboard under GR-DOS
+
+=head1 SYNOPSIS
+
+ scripts/oem-test GWBASIC.EXE SCROLLT.EXE OUTDIR
+   (e.g. build/GWBASIC.EXE build/tests/SCROLLT.EXE build/oem-test)
+
+=head1 DESCRIPTION
+
+Tests what the OEM layer (F<src/oem/>) does, more widely than
+C<scripts/smoke-test>, and still not the whole language (that is M3's
+corpus). Under GR-DOS in QEMU, with GWBASIC.EXE and SCROLLT.EXE on drive
+B: (C<scripts/lib/GrDos.pm>), typing at the keyboard and reading the
+screen, it runs these cases in order:
+
+=over 4
+
+=item * SCROLL: SCROLLT.EXE (F<tests/oem/SCROLLT.ASM>), at the DOS prompt,
+must report no failures;
+
+=item * a numbered program, C<LIST> and C<RUN>, with C<FOR>/C<NEXT>;
+
+=item * more than 25 lines of output, which scroll, and leave the function
+key line alone;
+
+=item * repeated keys and changes of Shift;
+
+=item * editing keys: Backspace, Ins, Del, the cursor keys, overwriting, and
+Esc to erase the line;
+
+=item * C<COLOR> and C<SCREEN()>: the character and attribute written to
+video memory, and read back;
+
+=item * Ctrl-C to stop a running program;
+
+=item * the errors for the graphics, screen modes and COM ports the layer
+lacks;
+
+=item * C<SYSTEM>, which must return to DOS with the cursor shape DOS had.
+
+=back
+
+Each case starts with C<CLS>, which must leave only C<Ok> and the function
+key line, and checks the exact text at the top of the screen. The cases
+share one session, so the first failure ends the run. Each case's screen
+is saved in OUTDIR, as F<NN-name.txt>; on failure, the last screen is saved
+as F<fail.txt>, if QEMU still answers, and QEMU is stopped. Needs
+C<qemu-system-i386> and mtools.
+
+=cut
+
+die "usage: $0 GWBASIC.EXE SCROLLT.EXE OUTDIR\n" unless @ARGV == 3;
+my ($exe, $scrollt, $out) = @ARGV;
+-f $_ or die "$_: not found\n" for $exe, $scrollt;
+$out = reset_outdir($out, 'oem-test');
+
+my $vm = boot_grdos($out, $exe, $scrollt);
+my $keys = qr/^1LIST +2RUN\b.*0SCREEN$/;   # the function key line
+
+# Wait until the screen starts with LINES, exactly; return the screen.
+sub top (@lines) {
+  my $text = join "\n", @lines;
+  return $vm->wait_for(qr/\A\Q$text\E(?:\n|\z)/, 10);
+}
+
+# CLS: only Ok and the function key line are left.
+sub cls () {
+  $vm->type("CLS\n");
+  my $s = $vm->wait_for(qr/\AOk\n(?:\n){23}\S/, 10);
+  (split /\n/, $s)[24] =~ $keys or die "CLS: no function key line:\n$s\n";
+}
+
+my $shape;    # the cursor shape at the DOS prompt
+my @cases = (
+  [ 'boot' => sub {
+    $vm->wait_for(qr/^A:\\>/m, 60);
+  } ],
+  [ 'SCROLL' => sub {
+    $vm->type("B:\nSCROLLT\n");
+    my $s = $vm->wait_for(qr/^SCROLLT: \d+ cases, \d+ failed$/m, 30);
+    $s =~ /^SCROLLT: (\d+) cases, 0 failed$/m && $1 > 0 or die "SCROLLT failed:\n$s\n";
+    $shape = $vm->peek(0x460, 2);
+    $s;
+  } ],
+  [ 'start' => sub {
+    $vm->type("GWBASIC\n");
+    $vm->wait_for(qr/^Ok$/m, 30);
+  } ],
+  [ 'program' => sub {
+    cls();
+    $vm->type("NEW\n10 FOR I=1 TO 3\n20 PRINT \"LINE\";I\n30 NEXT I\nLIST\n");
+    top('Ok', 'NEW', 'Ok', '10 FOR I=1 TO 3', '20 PRINT "LINE";I', '30 NEXT I', 'LIST',
+      '10 FOR I=1 TO 3', '20 PRINT "LINE";I', '30 NEXT I', 'Ok');
+    $vm->type("RUN\n");
+    top('Ok', 'NEW', 'Ok', '10 FOR I=1 TO 3', '20 PRINT "LINE";I', '30 NEXT I', 'LIST',
+      '10 FOR I=1 TO 3', '20 PRINT "LINE";I', '30 NEXT I', 'Ok', 'RUN',
+      'LINE 1', 'LINE 2', 'LINE 3', 'Ok');
+  } ],
+  [ 'scrolling' => sub {
+    cls();
+    $vm->type("FOR I=1 TO 40:PRINT I:NEXT\n");
+    my $s = top((map { " $_" } 19 .. 40), 'Ok', '');
+    (split /\n/, $s)[24] =~ $keys or die "scrolling: function key line lost:\n$s\n";
+    $s;
+  } ],
+  [ 'typing' => sub {
+    cls();
+    $vm->type("PRINT \"AaAaBBbbB  xX ((()))\"\n");
+    top('Ok', 'PRINT "AaAaBBbbB  xX ((()))"', 'AaAaBBbbB  xX ((()))', 'Ok');
+  } ],
+  [ 'editing' => sub {
+    cls();
+    $vm->type('PRINT "ABCX"');          # Backspace
+    $vm->press('backspace') for 1 .. 2;
+    $vm->type("D\"\n");
+    $vm->type('PRINT "ABXD"');          # overwrite
+    $vm->press('left') for 1 .. 3;
+    $vm->type("C\n");
+    $vm->type('PRINT "ABD"');           # Ins
+    $vm->press('left') for 1 .. 2;
+    $vm->press('insert');
+    $vm->type("C\n");
+    $vm->type('PRINT "ABXCD"');         # Del
+    $vm->press('left') for 1 .. 4;
+    $vm->press('delete');
+    $vm->type("\n");
+    $vm->type('PRINT "AB');             # Right, End (Home is the screen's)
+    $vm->press('left') for 1 .. 4;
+    $vm->press('right') for 1 .. 4;
+    $vm->type('C');
+    $vm->press('left') for 1 .. 3;
+    $vm->press('end');
+    $vm->type("D\"\n");
+    $vm->type('PRINT "WRONG"');         # Esc
+    $vm->press('esc');
+    $vm->type("PRINT \"RIGHT\"\n");
+    top('Ok', map({ ('PRINT "ABCD"', 'ABCD', 'Ok') } 1 .. 5), 'PRINT "RIGHT"', 'RIGHT', 'Ok');
+  } ],
+  [ 'colour' => sub {
+    cls();
+    $vm->type("COLOR 14,1:CLS:PRINT \"X\":PRINT SCREEN(1,1);SCREEN(1,1,1)\n");
+    my $s = top('X', ' 88  30', 'Ok');
+    my $cell = unpack 'H*', $vm->peek(0xB8000, 2);
+    $cell eq '581e' or die "colour: cell 1,1 is $cell, not 581e (X, yellow on blue)\n";
+    $vm->type("COLOR 7,0\n");
+    $vm->wait_for(qr/^COLOR 7,0\nOk$/m, 10);
+    $s;
+  } ],
+  [ 'Ctrl-C' => sub {
+    cls();
+    $vm->type("NEW\n10 GOTO 10\nRUN\n");
+    top('Ok', 'NEW', 'Ok', '10 GOTO 10', 'RUN');
+    sleep 1;
+    $vm->press('ctrl', 'c');
+    top('Ok', 'NEW', 'Ok', '10 GOTO 10', 'RUN', '', 'Break in 10', 'Ok');
+  } ],
+  [ 'graphics' => sub {
+    cls();
+    my @cmd = ('PSET (1,1)', 'LINE (0,0)-(10,10)', 'CIRCLE (50,50),10', 'PAINT (1,1)');
+    $vm->type("$_\n") for @cmd;
+    top('Ok', map({ ($_, 'Illegal function call', 'Ok') } @cmd));
+  } ],
+  [ 'modes-ports' => sub {
+    cls();
+    my @cmd = ('SCREEN 1', 'WIDTH 40', 'COLOR 32', 'OPEN "COM1:" AS 1');
+    $vm->type("$_\n") for @cmd;
+    top('Ok', map({ ($_, /COM1/ ? 'Device Timeout' : 'Illegal function call', 'Ok') } @cmd));
+  } ],
+  [ 'SYSTEM' => sub {
+    $vm->type("SYSTEM\n");
+    my $s = $vm->wait_for(qr/^SYSTEM\n(?:\n)*B:\\>$/m, 10);
+    my $now = $vm->peek(0x460, 2);
+    my ($start) = unpack 'x C', $now;
+    $now eq $shape && !($start & 0x20)
+      or die sprintf "SYSTEM: cursor shape %s, not %s as DOS had it\n", unpack('H*', $now), unpack('H*', $shape);
+    $s;
+  } ],
+);
+
+my $n = 0;
+my $name;
+my $ok = eval {
+  for (@cases) {
+    ($name, my $run) = @$_;
+    save_screen($out, sprintf('%02d-%s.txt', ++$n, $name), $run->());
+  }
+  1;
+};
+if(!$ok) {
+  my $err = $@;
+  save_screen($out, 'fail.txt', eval { $vm->screen } // "(no screen: $@)");
+  $vm->stop;
+  die "oem test FAILED at '$name': $err";
+}
+say "oem test: OK, ", scalar @cases, " cases (screens in $out)";

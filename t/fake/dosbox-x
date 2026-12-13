@@ -2,12 +2,16 @@
 #
 # Stand-in for dosbox-x in tests of scripts/reference-build. It runs the
 # BUILD.BAT that reference-build writes: for each MASM line, it writes the
-# object (the source, prefixed) and a log saying there were no errors.
+# object (the source, prefixed) and a log saying there were no errors. For
+# the LINK line, it writes the executable as the objects the response file
+# lists, concatenated in order, and LINK's usual missing-stack warning.
 #
 # Its behaviour is changed by environment variables:
 #
 #   FAKE_DOSBOX_SKIP=M     write no object or log for module M
 #   FAKE_DOSBOX_SEVERE=M   module M's log reports a severe error
+#   FAKE_DOSBOX_LINK=fail  LINK reports an error and writes no executable
+#   FAKE_DOSBOX_LINK=warn  LINK also reports another warning
 #   FAKE_DOSBOX_HANG=1     never exit, as if waiting for input
 #   FAKE_DOSBOX_EXIT=N     do the work, then exit with status N
 #
@@ -37,16 +41,48 @@ sub put ($path, $data) {
   close $fh or die;
 }
 
+sub slurp ($path) {
+  open my $fh, '<:raw', $path or die "$path: $!";
+  local $/;
+  return scalar <$fh>;
+}
+
+# A DOS path on drive C: as a path in the mounted directory.
+sub host ($path) { $path =~ s/^C:\\//r =~ s/\\/\//gr }
+
 open my $bat, '<', "$dir/BUILD.BAT" or die "$dir/BUILD.BAT: $!";
+my $cwd = '';
 while(my $line = <$bat>) {
-  if($line =~ /MASM (\w+)\.ASM,C:\\OBJ\\(\w+)\.OBJ,NUL,NUL; >C:\\LOG\\(\w+)\.LOG/) {
-    my $m = $1;
+  $line =~ s/\r?\n\z//;
+  if($line =~ /^cd \\(\w*)$/) {
+    $cwd = $1;
+  }
+  elsif($line =~ /MASM (\w+)\.ASM,(C:\\\w+\\\w+\.OBJ),NUL,NUL; >C:\\LOG\\(\w+)\.LOG/) {
+    my ($m, $obj) = ($1, $2);
     next if ($ENV{FAKE_DOSBOX_SKIP} // '') eq $m;
-    open my $src, '<:raw', "$dir/SRC/$m.ASM" or die "$m.ASM: $!";
-    local $/;
-    put("$dir/OBJ/$m.OBJ", "obj:" . <$src>);
+    put("$dir/" . host($obj), "obj:" . slurp("$dir/$cwd/$m.ASM"));
     my $severe = ($ENV{FAKE_DOSBOX_SEVERE} // '') eq $m ? 1 : 0;
     put("$dir/LOG/$m.LOG", "\r\n      0 Warning Errors\r\n      $severe Severe  Errors\r\n");
+  }
+  elsif($line =~ /LINK @(C:\\\w+\.RSP) >(C:\\\w+\\\w+\.TXT)/) {
+    my ($rsp, $log) = (host($1), host($2));
+    my @rsp = map { s/\r//r } split /\n/, slurp("$dir/$rsp");
+    my ($exe) = grep { /\.EXE$/ } @rsp;
+    my @objs = map { s/\+$//r } grep { /^C:\\\w+\\\w+\+?$/ } @rsp;
+    my $msgs = "LINK : warning L4021: no stack segment\r\n";
+    my $link = $ENV{FAKE_DOSBOX_LINK} // '';
+    $msgs .= "LINK : warning L4051: X.LIB : cannot find library\r\n" if $link eq 'warn';
+    my @missing = grep { !-f "$dir/" . host($_) . '.OBJ' } @objs;
+    if(@missing) {
+      $msgs .= "LINK : fatal error L1093: $missing[0].OBJ : object not found\r\n";
+    }
+    elsif($link eq 'fail') {
+      $msgs .= "LINK : error L2029: Unresolved externals\r\n";
+    }
+    else {
+      put("$dir/" . host($exe), join '', map { slurp("$dir/" . host($_) . '.OBJ') } @objs);
+    }
+    put("$dir/$log", "Microsoft (R) Overlay Linker  Version 3.65\r\n$msgs");
   }
   elsif($line =~ /^echo OK>C:\\STATUS\.TXT/) {
     put("$dir/STATUS.TXT", "OK\r\n");

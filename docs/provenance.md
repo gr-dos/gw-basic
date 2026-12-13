@@ -42,6 +42,7 @@ Upstream does not assemble with any available assembler as published. `scripts/p
 | --- | --- | --- |
 | `rename` | 122 | Symbols named after later instructions or directives (`PUSHF`, `IDIV`, `INT`, `NEG`, `LOOP`, `FDIV`, `FCOMP`, `FADD`, `FSUB`, `FFREE`, `NAME`, `OPTION`, `FOR`, `WHILE`, `GOTO`, `INSTR`) get a trailing `_`, as do the switches `SHORT`, `LENGTH` and `LABEL`. Keyword text in the reserved-word table is untouched |
 | `byte-offset` | 100 | `DB OFFSET X` and `MOV DL,OFFSET X` become `LOW (OFFSET X)`: the 1983 assembler truncated silently |
+| `abs-extrn` | 11 | Constants that are `PUBLIC` without a segment (`$ON`, `T_ON`, `KYBQSZ`, `EQULTK`, `ERRADV`, ...) and declared `EXTRN NAME:WORD` inside a `DSEG` block are declared `NAME:ABS` there. Every use is `OFFSET NAME`. Microsoft's LINK resolves such a fixup to the value whatever its frame; Open Watcom's `wlink` refuses one whose frame is `DSEG`, unless it packs `DSEG` into the code segment's frame, which moves every `DSEG` address |
 | `forward-equate` | 5 | Assignments that use symbols defined further down (`PWR2PX` in `ADVGRP.ASM`; `CNSLEN`, `FILDEV`, `FILNM`, `FILEXT` in `GWDATA.ASM`) move below those definitions |
 | `r-to-r2` | 5 | Reserved-word dispatch `R X` becomes `R2 X,X_` where `X` is renamed, so the token value `$X` keeps its name |
 | `movs-cs` | 3 | `MOVS ?CSLAB,WORD PTR ?CSLAB` becomes the explicit `MOVS WORD PTR ES:[DI],WORD PTR CS:[SI]` (same encoding, `2E A5`) |
@@ -51,13 +52,13 @@ Upstream does not assemble with any available assembler as published. `scripts/p
 
 With these rules, all 34 modules assemble with GR-DOS's JWasm (`-Zm -Zj -fpc`) without errors. One warning remains: `SCNDRV.ASM(2284)` uses the text macro `SCROL2` before it is defined.
 
-The same prepared tree also assembles with MASM 5.10 (`make reference`, under DOSBox-X), which needed only `quote-arg`. MASM gives one warning: `GWEVAL.ASM(452): warning A4057: Illegal size for operand`, on `MOV DX,OFFSET 256*100+OPCNT`. Two MASM builds give identical objects.
+The same prepared tree also assembles with MASM 5.10 (`make reference`, under DOSBox-X), which needed only `quote-arg`. MASM gives one warning: `GWEVAL.ASM(452): warning A4057: Illegal size for operand`, on `MOV DX,OFFSET 256*100+OPCNT`. Two MASM builds give identical objects, and LINK identical executables.
 
 `t/prepare-tree.t` tests each rule on small examples, including text inside quotes and comments, which no rule touches. `t/golden/` holds the expected `PREPARE.LOG` and a SHA-256 of every prepared file, and `make check` fails if the prepared tree differs from it, so any change to the output shows up in review. `make golden` updates it after a deliberate change.
 
-The rules are meant to change no generated code, only spelling. `make check-reference` checks that MASM and JWasm agree on the prepared tree. MASM's objects cannot be compared byte for byte with JWasm's, because MASM leaves near calls and constant offsets to fixups that JWasm resolves itself. So `scripts/link-compare` links each set with `wlink`, in the same order and with the same one-`RET` stand-ins for the 63 missing routines, and requires identical executables. They are: 47,064 bytes. The two warnings above make no difference to the code.
+The rules are meant to change no generated code, only spelling. `abs-extrn` changes the frame a fixup names, not the value Microsoft's LINK gives it. `make check-reference` checks that MASM and JWasm agree on the prepared tree. MASM's objects cannot be compared byte for byte with JWasm's, because MASM leaves near calls and constant offsets to fixups that JWasm resolves itself. So `scripts/link-compare` links `GWBASIC.EXE` from each set, our OEM modules (`src/oem/`) included, with `wlink` in the same order (`scripts/link-gwbasic`), and requires identical executables. They are identical. The two warnings above make no difference to the code.
 
-This shows the two assemblers generate the same code from the prepared tree. It does not prove that the prepared tree means what the 1983 source meant to Microsoft's own assembler, which no longer exists. The rules keep to changes of spelling for that reason. When the OEM layer exists, the comparison moves to the real `GWBASIC.EXE`, linked by LINK on the MASM side (M2).
+This shows the two assemblers generate the same code from the prepared tree. It does not prove that the prepared tree means what the 1983 source meant to Microsoft's own assembler, which no longer exists. The rules keep to changes of spelling for that reason. The reference build also links `GWBASIC.EXE` with Microsoft's LINK; comparing that with `wlink`'s, whose header and layout differ, is M2's.
 
 ## What is missing: the OEM layer
 
@@ -83,6 +84,8 @@ Nothing is vendored. `scripts/fetch-grdos` checks out six paths of [gr-dos/gr-do
 | LINK (`LINK.EXE`), reference build only | Overlay Linker 3.65, sha256 `124a3c80…eab1a8a` | MIT (`v4.0/LICENSE`, IBM and Microsoft) |
 
 MASM and LINK are the binaries in GR-DOS's vendored MS-DOS 4.00 tree (`v4.0/src/TOOLS`), the ones its own M1 reference build used. As in GR-DOS (its decision 4), they run only under DOSBox-X on a developer's machine, never in CI. Their exact bytes are fixed by the pinned commit.
+
+The smoke test (`make smoke`) boots GR-DOS in QEMU. `scripts/fetch-grdos-image` downloads the frozen 360 KB boot floppy of the [GR-DOS 0.09 release](https://github.com/gr-dos/gr-dos/releases/tag/v0.09), `gr-dos-0.09-360k.img`, and checks its sha256 (`c53fc54f…26526e59`). It is used unchanged and only for testing; nothing from it is built into `GWBASIC.EXE`.
 
 None of these tools ships with GW-BASIC, so their licenses don't affect the release.
 

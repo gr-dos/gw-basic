@@ -98,6 +98,27 @@ subtest 'movs-cs' => sub {
      "\tMOVS\t?CSLAB,WORD PTR ?CSLAB2", 'other label untouched';
 };
 
+subtest 'abs-extrn' => sub {
+  @log = (); %count = ();
+  my $in = join '', map { "$_\r\n" }
+    "\tEXTRN\tT_ON:WORD\t; in CSEG",
+    "DSEG\tSEGMENT PUBLIC 'DATASG'",
+    "\tEXTRN\tFOO:WORD,\$ON:WORD,\$off:word ; T_ON:WORD",
+    "\tMOV\tAL,T_ON",
+    "DSEG\tENDS",
+    "\tEXTRN\tKYBQSZ:WORD";
+  is prepare('T.ASM', $in), join('', map { "$_\r\n" }
+    "\tEXTRN\tT_ON:WORD\t; in CSEG",
+    "DSEG\tSEGMENT PUBLIC 'DATASG'",
+    "\tEXTRN\tFOO:WORD,\$ON:ABS,\$off:ABS ; T_ON:WORD",
+    "\tMOV\tAL,T_ON",
+    "DSEG\tENDS",
+    "\tEXTRN\tKYBQSZ:WORD"), 'only listed constants, only in DSEG EXTRN lines';
+  is_deeply \@log, [
+    "T.ASM(3) abs-extrn: EXTRN\tFOO:WORD,\$ON:WORD,\$off:word => EXTRN\tFOO:WORD,\$ON:ABS,\$off:ABS",
+  ], 'logged';
+};
+
 subtest 'every change is logged' => sub {
   @log = (); %count = ();
   rw("\tCALL\tFDIV");

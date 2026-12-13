@@ -4,7 +4,12 @@
 # xz to fetch and build GR-DOS's pinned JWasm and Open Watcom into
 # build/tools.
 #
-#   make                 prepare the tree, assemble every module, write docs/symbols.md
+#   make                 prepare the tree, assemble every module, write
+#                        docs/symbols.md, and link build/GWBASIC.EXE
+#   make smoke           start build/GWBASIC.EXE under GR-DOS in QEMU and run
+#                        PRINT 2+2 (needs qemu-system-i386 and mtools)
+#   make oem-test        test the OEM layer's screen, editor and keyboard
+#                        there too (scripts/oem-test)
 #   make check           run the tests in t/; check upstream/, that the prepared
 #                        tree matches t/golden/, and that docs/symbols.md is
 #                        current and agrees with a trial link
@@ -12,23 +17,29 @@
 #
 # Local only, never in CI (needs dosbox-x; see scripts/reference-build):
 #
-#   make reference       assemble every module with MASM 5.10 under DOSBox-X
+#   make reference       assemble every module with MASM 5.10 and link
+#                        build/masm/GWBASIC.EXE with LINK 3.65, under DOSBox-X
 #   make check-reference check that MASM's and JWasm's objects link to
 #                        identical executables
+#   make smoke-reference run the smoke test on build/masm/GWBASIC.EXE
 
 SRC      := build/src
 OBJ      := build/analysis
+OEMOBJ   := build/oem
+EXE      := build/GWBASIC.EXE
+DOSTESTS := build/tests
 MASM     := build/masm
 TOOLS    := build/tools.env
 JWFLAGS  := -q -Zm -Zj -fpc
 
-.PHONY: all prepare analysis symbols check test check-upstream check-prepare \
-        check-symbols golden reference check-reference clean FORCE
+.PHONY: all prepare analysis symbols gwbasic smoke oem-test check test check-upstream \
+        check-prepare check-symbols golden reference check-reference \
+        smoke-reference clean FORCE
 
 # A recipe that fails or is interrupted must not leave a target that looks current.
 .DELETE_ON_ERROR:
 
-all: symbols
+all: symbols gwbasic
 
 # Refreshed on every run: scripts/tools-env refetches missing tools and
 # rewrites the file only when the tool paths change.
@@ -40,10 +51,10 @@ prepare: $(SRC)/PREPARE.LOG
 $(SRC)/PREPARE.LOG: scripts/prepare-tree $(wildcard upstream/*)
 	scripts/prepare-tree $(SRC)
 
-# Assemble every module of the prepared tree. Not a build of GWBASIC.EXE:
-# the OEM layer does not exist yet, so the objects are only analysed.
-# JWasm takes options from a JWASM environment variable; one the caller
-# happens to have set must not change the build, so it is unset.
+# Assemble every module of the prepared tree: the objects are analysed
+# (docs/symbols.md) and linked into GWBASIC.EXE. JWasm takes options from a
+# JWASM environment variable; one the caller happens to have set must not
+# change the build, so it is unset.
 analysis: $(OBJ)/.stamp
 
 $(OBJ)/.stamp: $(SRC)/PREPARE.LOG $(TOOLS)
@@ -53,6 +64,34 @@ $(OBJ)/.stamp: $(SRC)/PREPARE.LOG $(TOOLS)
 	  env -u JWASM "$$JWASM_EXE" $(JWFLAGS) -Fo$(CURDIR)/$(OBJ)/$${f%.ASM}.OBJ $$f || exit 1; \
 	done
 	touch $@
+
+# Our OEM layer (src/oem/, docs/oem-interface.md).
+$(OEMOBJ)/.stamp: $(wildcard src/oem/*.ASM) $(TOOLS)
+	rm -rf $(OEMOBJ)
+	mkdir -p $(OEMOBJ)
+	. ./$(TOOLS) && cd src/oem && for f in *.ASM; do \
+	  env -u JWASM "$$JWASM_EXE" $(JWFLAGS) -Fo$(CURDIR)/$(OEMOBJ)/$${f%.ASM}.OBJ $$f || exit 1; \
+	done
+	touch $@
+
+gwbasic: $(EXE)
+
+$(EXE): $(OBJ)/.stamp $(OEMOBJ)/.stamp scripts/link-gwbasic scripts/lib/link-order.sh $(TOOLS)
+	. ./$(TOOLS) && scripts/link-gwbasic $@ $(OBJ) $(OEMOBJ)
+
+# The M1a gate: GW-BASIC reaches Ok under GR-DOS and runs PRINT 2+2.
+smoke: $(EXE)
+	scripts/smoke-test $(EXE) build/smoke
+
+# tests/oem/: DOS programs that test one of our OEM modules, linked with it.
+$(DOSTESTS)/SCROLLT.EXE: tests/oem/SCROLLT.ASM $(OEMOBJ)/.stamp $(TOOLS)
+	mkdir -p $(DOSTESTS)
+	. ./$(TOOLS) && env -u JWASM "$$JWASM_EXE" $(JWFLAGS) -Fo$(DOSTESTS)/SCROLLT.OBJ $<
+	. ./$(TOOLS) && "$$WATCOM/binl64/wlink" option quiet format dos name $@ \
+	  file $(DOSTESTS)/SCROLLT.OBJ file $(OEMOBJ)/OEMSCN.OBJ option packcode=0 option packdata=0
+
+oem-test: $(EXE) $(DOSTESTS)/SCROLLT.EXE
+	scripts/oem-test $(EXE) $(DOSTESTS)/SCROLLT.EXE build/oem-test
 
 symbols: docs/symbols.md
 
@@ -94,16 +133,23 @@ check-symbols: $(OBJ)/.stamp $(TOOLS)
 	@echo "docs/symbols.md is current and matches the trial link ($$(wc -l < build/link-undefined.txt) symbols)"
 
 # Not a file target: the manifest's timestamp proves nothing. --check
-# verifies the inputs and every object against it; if that fails, saying
-# why, the build is run again.
+# verifies the inputs and every output against it; if that fails, saying
+# why, the build is run again. Also writes $(MASM)/GWBASIC.EXE, linked by
+# Microsoft's LINK.
 reference: $(SRC)/PREPARE.LOG
-	scripts/reference-build --check $(SRC) $(MASM) || scripts/reference-build $(SRC) $(MASM)
+	scripts/reference-build --check $(SRC) src/oem $(MASM) \
+	  || scripts/reference-build $(SRC) src/oem $(MASM)
 
-# Until the OEM layer exists, the 63 missing routines are stand-ins
-# (scripts/link-compare); then this compares the real GWBASIC.EXE.
-check-reference: reference $(OBJ)/.stamp $(TOOLS)
-	. ./$(TOOLS) && scripts/link-compare docs/symbols.md $(SRC) $(MASM)/OBJ $(OBJ) build/link-compare
+# MASM's objects and JWasm's, each linked into GWBASIC.EXE by wlink, must
+# give identical executables.
+check-reference: reference $(OBJ)/.stamp $(OEMOBJ)/.stamp $(TOOLS)
+	. ./$(TOOLS) && scripts/link-compare $(SRC) src/oem $(MASM)/OBJ $(MASM)/OEMOBJ \
+	  $(OBJ) $(OEMOBJ) build/link-compare
+
+smoke-reference: reference
+	scripts/smoke-test $(MASM)/GWBASIC.EXE build/smoke-masm
 
 clean:
-	rm -rf $(SRC) $(OBJ) $(MASM) $(TOOLS) build/symbols.md build/*-undefined.txt \
-	  build/prepared.sha256 build/link-compare
+	rm -rf $(SRC) $(OBJ) $(OEMOBJ) $(MASM) $(TOOLS) build/symbols.md build/*-undefined.txt \
+	  build/prepared.sha256 build/link-compare $(EXE) build/GWBASIC.MAP build/smoke \
+	  build/smoke-masm $(DOSTESTS) build/oem-test

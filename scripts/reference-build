@@ -1,60 +1,82 @@
 #!/bin/sh
 #
-# M1 reference build: assemble every module of the prepared tree with
-# MASM 5.10 under DOSBox-X (docs/DESIGN.md). MASM comes from GR-DOS's
-# vendored MS-DOS 4.00 tree (scripts/fetch-grdos), as in GR-DOS's own M1.
+# M1 reference build: assemble every module of the prepared tree, and of
+# our OEM layer, with MASM 5.10 under DOSBox-X, and link GWBASIC.EXE with
+# Microsoft's LINK 3.65 (docs/DESIGN.md). Both come from GR-DOS's vendored
+# MS-DOS 4.00 tree (scripts/fetch-grdos), as in GR-DOS's own M1. The link
+# order is scripts/lib/link-order.sh's, as for wlink.
 #
 # Local use only: like GR-DOS (its decision 4), the MS-DOS tools run under
 # emulation on a developer's machine, never in CI. Needs dosbox-x.
 #
-# Writes OUTDIR/OBJ/*.OBJ, one MASM listing of messages per module in
-# OUTDIR/LOG, and OUTDIR/manifest.sha256. Fails if a module does not
-# assemble or has a severe error. Warnings are printed.
+# Writes OUTDIR/OBJ/*.OBJ (Microsoft's modules), OUTDIR/OEMOBJ/*.OBJ
+# (ours), OUTDIR/GWBASIC.EXE with its map, the messages of each MASM run
+# and of LINK in OUTDIR/LOG, and OUTDIR/manifest.sha256. Fails if a module
+# does not assemble or has a severe error, or if LINK fails or says
+# anything but that there is no stack segment. MASM's warnings are printed.
 #
 # The manifest records the SHA-256 of every input (each source file,
-# MASM.EXE and this script) and of every object. With --check, nothing is
-# built: it fails, saying why, unless OUTDIR holds a complete build of the
-# current inputs whose objects are intact, so that a stale, incomplete or
-# damaged build is never taken for a good one.
+# MASM.EXE, LINK.EXE, this script and the link order) and of every object
+# and the executable. With --check, nothing is built: it fails, saying
+# why, unless OUTDIR holds a complete build of the current inputs whose
+# outputs are intact, so that a stale, incomplete or damaged build is never
+# taken for a good one.
 #
-# usage: scripts/reference-build SRCDIR OUTDIR     (e.g. build/src build/masm)
-#        scripts/reference-build --check SRCDIR OUTDIR
+# usage: scripts/reference-build SRCDIR OEMDIR OUTDIR   (build/src src/oem build/masm)
+#        scripts/reference-build --check SRCDIR OEMDIR OUTDIR
 
 set -eu
 
 check=
 if [ "${1:-}" = --check ]; then check=1; shift; fi
-[ $# -eq 2 ] || { echo "usage: $0 [--check] SRCDIR OUTDIR" >&2; exit 2; }
+[ $# -eq 3 ] || { echo "usage: $0 [--check] SRCDIR OEMDIR OUTDIR" >&2; exit 2; }
 src=$1
-out=$2
+oemsrc=$2
+out=$3
 root=$(cd "$(dirname "$0")/.." && pwd)
 timeout_secs=${M1_TIMEOUT:-600}
+. "$root/scripts/lib/link-order.sh"
 
 grdos=$("$root/scripts/fetch-grdos")
 masm_exe="$grdos/v4.0/src/TOOLS/MASM.EXE"
+link_exe="$grdos/v4.0/src/TOOLS/LINK.EXE"
 
 # The source files a build reads, and the modules it assembles.
 inputs=$(cd "$src" && ls | grep -E '\.(ASM|H)$|^GIO86U$|^MSDOSU$' | LC_ALL=C sort)
 modules=$(echo "$inputs" | sed -n 's/\.ASM$//p')
 [ -n "$modules" ] || { echo "$0: no modules in $src" >&2; exit 1; }
+oem_inputs=$(cd "$oemsrc" && ls | grep '\.ASM$' | LC_ALL=C sort)
+oem_modules=$(echo "$oem_inputs" | sed -n 's/\.ASM$//p')
+order=$(link_order "$modules" "$oem_modules") || exit 1
 
 # The manifest's input lines, from the current inputs.
 input_sums() {
   (cd "$src" && echo "$inputs" | xargs sha256sum) | sed 's|  |  SRC/|'
+  (cd "$oemsrc" && echo "$oem_inputs" | xargs sha256sum) | sed 's|  |  OEM/|'
   sha256sum < "$masm_exe" | sed 's|  -$|  TOOLS/MASM.EXE|'
+  sha256sum < "$link_exe" | sed 's|  -$|  TOOLS/LINK.EXE|'
   sha256sum < "$0" | sed 's|  -$|  scripts/reference-build|'
+  sha256sum < "$root/scripts/lib/link-order.sh" | sed 's|  -$|  scripts/lib/link-order.sh|'
 }
 
+# The manifest's output lines, in order: objects, then the executable.
+outputs() {
+  echo "$modules" | sed 's|.*|OBJ/&.OBJ|'
+  echo "$oem_modules" | sed 's|.*|OEMOBJ/&.OBJ|'
+  echo GWBASIC.EXE
+}
+
+output_line='  (OBJ/|OEMOBJ/|GWBASIC\.EXE$)'
 if [ -n "$check" ]; then
   stale() { echo "reference build in $out: $1" >&2; exit 1; }
   manifest="$out/manifest.sha256"
   [ -f "$manifest" ] || stale "no manifest"
-  [ "$(grep -v '  OBJ/' "$manifest")" = "$(input_sums)" ] \
-    || stale "inputs have changed (sources, MASM.EXE or this script)"
-  [ "$(sed -n 's|^.*  OBJ/\(.*\)\.OBJ$|\1|p' "$manifest")" = "$modules" ] \
-    || stale "the objects listed are not those of the modules in $src"
-  (cd "$out" && grep '  OBJ/' manifest.sha256 | sha256sum -c --quiet > /dev/null 2>&1) \
-    || stale "objects are missing or do not match the manifest"
+  [ "$(grep -v -E "$output_line" "$manifest")" = "$(input_sums)" ] \
+    || stale "inputs have changed (sources, MASM.EXE, LINK.EXE or the scripts)"
+  [ "$(grep -E "$output_line" "$manifest" | sed 's/^[0-9a-f]*  //')" = "$(outputs)" ] \
+    || stale "the outputs listed are not those of the modules in $src and $oemsrc"
+  (cd "$out" && grep -E "$output_line" manifest.sha256 | sha256sum -c --quiet > /dev/null 2>&1) \
+    || stale "outputs are missing or do not match the manifest"
   echo "reference build in $out is complete and current"
   exit 0
 fi
@@ -63,19 +85,35 @@ command -v dosbox-x > /dev/null || { echo "$0: dosbox-x not found" >&2; exit 1; 
 
 # Refuses, deleting nothing, unless OUTDIR is safe to delete (OutDir.pm).
 out=$("$root/scripts/reset-outdir" reference-build "$out")
-mkdir -p "$out/SRC" "$out/OBJ" "$out/LOG" "$out/TOOLS"
-cp "$masm_exe" "$out/TOOLS/"
+mkdir -p "$out/SRC" "$out/OEM" "$out/OBJ" "$out/OEMOBJ" "$out/LOG" "$out/TOOLS"
+cp "$masm_exe" "$link_exe" "$out/TOOLS/"
 for f in $inputs; do
   cp "$src/$f" "$out/SRC/"
 done
+for f in $oem_inputs; do
+  cp "$oemsrc/$f" "$out/OEM/"
+done
+
+# LINK's response file: the objects in link order, then the executable,
+# the map, and no libraries.
+echo "$order" | while read -r set m; do
+  case $set in ms) echo "C:\\OBJ\\$m" ;; oem) echo "C:\\OEMOBJ\\$m" ;; esac
+done | sed '$!s/$/+/' | sed 's/$/\r/' > "$out/GWBASIC.RSP"
+printf '%s\r\n' 'C:\GWBASIC.EXE' 'C:\GWBASIC.MAP/MAP' ';' >> "$out/GWBASIC.RSP"
 
 # One MASM run per module. Every module is assembled, even after a failure,
-# so that all of them are reported; STATUS.TXT only says the batch finished.
+# so that all of them are reported; then LINK. STATUS.TXT only says the
+# batch finished.
 {
   printf '%s\r\n' '@echo off' 'cd \SRC'
   for m in $modules; do
     printf 'C:\\TOOLS\\MASM %s.ASM,C:\\OBJ\\%s.OBJ,NUL,NUL; >C:\\LOG\\%s.LOG\r\n' "$m" "$m" "$m"
   done
+  printf '%s\r\n' 'cd \OEM'
+  for m in $oem_modules; do
+    printf 'C:\\TOOLS\\MASM %s.ASM,C:\\OEMOBJ\\%s.OBJ,NUL,NUL; >C:\\LOG\\%s.LOG\r\n' "$m" "$m" "$m"
+  done
+  printf '%s\r\n' 'cd \' 'C:\TOOLS\LINK @C:\GWBASIC.RSP >C:\LOG\LINK.TXT'
   printf '%s\r\n' 'echo OK>C:\STATUS.TXT'
 } > "$out/BUILD.BAT"
 
@@ -110,9 +148,11 @@ status=$(tr -d '\r\n' < "$out/STATUS.TXT" 2>/dev/null || echo MISSING)
 # Every module must have its object and report no severe errors, whatever
 # STATUS.TXT says.
 failed=
-for m in $modules; do
+for m in $modules $oem_modules; do
   log="$out/LOG/$m.LOG"
-  if [ ! -s "$out/OBJ/$m.OBJ" ] || ! tr -d '\r' < "$log" | grep -q '^ *0 Severe  *Errors$'; then
+  obj="$out/OBJ/$m.OBJ"
+  echo "$oem_modules" | grep -q -x "$m" && obj="$out/OEMOBJ/$m.OBJ"
+  if [ ! -s "$obj" ] || ! tr -d '\r' < "$log" | grep -q '^ *0 Severe  *Errors$'; then
     failed="$failed $m"
   fi
 done
@@ -129,9 +169,20 @@ if [ -n "$failed" ]; then
   exit 1
 fi
 
+# LINK must make the executable and say nothing but that there is no stack
+# segment (L4021): start-up sets its own stack.
+link_msgs=$(tr -d '\r' < "$out/LOG/LINK.TXT" 2>/dev/null | grep -E '(error|warning) L[0-9]+' \
+  | grep -v 'warning L4021: no stack segment' || true)
+if [ ! -s "$out/GWBASIC.EXE" ] || [ -n "$link_msgs" ]; then
+  tr -d '\r' < "$out/LOG/LINK.TXT" >&2 2>/dev/null || true
+  echo "reference build: FAILED, LINK (see $out/LOG/LINK.TXT)" >&2
+  exit 1
+fi
+
 {
   input_sums
-  (cd "$out" && echo "$modules" | sed 's|.*|OBJ/&.OBJ|' | xargs sha256sum)
+  (cd "$out" && outputs | xargs sha256sum)
 } > "$out/manifest.sha256.tmp"
 mv "$out/manifest.sha256.tmp" "$out/manifest.sha256"
-echo "reference build: OK, $(echo "$modules" | wc -l) modules ($out/manifest.sha256)"
+echo "reference build: OK, $(echo "$modules" | wc -l) + $(echo "$oem_modules" | wc -l) modules," \
+  "GWBASIC.EXE $(wc -c < "$out/GWBASIC.EXE") bytes ($out/manifest.sha256)"

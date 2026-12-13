@@ -1,0 +1,73 @@
+#!/usr/bin/env perl
+
+use 5.042;
+use warnings;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use GrDos qw( boot_grdos save_screen );
+use OutDir qw( reset_outdir );
+
+# ABSTRACT: Start GW-BASIC under GR-DOS in QEMU and run PRINT 2+2
+
+=head1 SYNOPSIS
+
+ scripts/smoke-test GWBASIC.EXE OUTDIR     (e.g. build/GWBASIC.EXE build/smoke)
+
+=head1 DESCRIPTION
+
+The M1a gate (docs/DESIGN.md): QEMU boots GR-DOS's pinned 360 KB floppy,
+unchanged, as A: (C<scripts/fetch-grdos-image>), with GWBASIC.EXE on a
+blank 1.44 MB floppy as B:. Then, typing at the keyboard and reading the
+screen (C<scripts/lib/GrDos.pm>, C<scripts/lib/DosVM.pm>):
+
+=over 4
+
+=item 1. C<B:> and C<GWBASIC> at the DOS prompt; the interpreter must show C<Ok>;
+
+=item 2. C<PRINT 2+2>, which must print C<4> and C<Ok> again;
+
+=item 3. C<SYSTEM>, which must return to the DOS prompt.
+
+=back
+
+Each step's screen is saved in OUTDIR as F<1-ok.txt>, F<2-print.txt> and
+F<3-system.txt>. If a step fails, the last screen is saved as F<fail.txt>,
+if QEMU still answers, and QEMU is stopped; its messages are in
+F<qemu.log>. Needs C<qemu-system-i386> and mtools.
+
+C<scripts/oem-test> tests the OEM layer more widely.
+
+=cut
+
+die "usage: $0 GWBASIC.EXE OUTDIR\n" unless @ARGV == 2;
+my ($exe, $out) = @ARGV;
+-f $exe or die "$exe: not found\n";
+$out = reset_outdir($out, 'smoke-test');
+
+sub save ($name, $text) { save_screen($out, $name, $text) }
+
+my $vm = boot_grdos($out, $exe);
+my $step = 'boot';
+my $ok = eval {
+  $vm->wait_for(qr/^A:\\>/m, 60);
+
+  $step = 'start GW-BASIC';
+  $vm->type("B:\nGWBASIC\n");
+  save('1-ok.txt', $vm->wait_for(qr/^Ok\s*$/m, 30));
+
+  $step = 'PRINT 2+2';
+  $vm->type("PRINT 2+2\n");
+  save('2-print.txt', $vm->wait_for(qr/^PRINT 2\+2\s*\n 4\s*\nOk\s*$/mi, 10));
+
+  $step = 'SYSTEM';
+  $vm->type("SYSTEM\n");
+  save('3-system.txt', $vm->wait_for(qr/^SYSTEM\s*\n(?:\s*\n)*B:\\>/mi, 10));
+  1;
+};
+if(!$ok) {
+  my $err = $@;
+  save('fail.txt', eval { $vm->screen } // "(no screen: $@)");
+  $vm->stop;
+  die "smoke test FAILED at step '$step': $err";
+}
+say "smoke test: OK (screens in $out)";
