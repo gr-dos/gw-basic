@@ -186,6 +186,6 @@ These were open questions, settled in review of [#2](https://github.com/gr-dos/g
 ## Open questions
 
 - [x] ~~Do the `$` token and `DER` error symbols come from macros?~~ Yes, along with the RAM variables (M0, `docs/symbols.md`).
-- [ ] Where does the MASM 5.10 reference toolchain come from? Can we reuse GR-DOS's `TOOLS` binaries and DOSBox-X script?
+- [x] ~~Where does the MASM 5.10 reference toolchain come from?~~ GR-DOS's vendored MS-DOS 4.00 tree (`v4.0/src/TOOLS`, MIT), fetched by `scripts/fetch-grdos` at the pinned commit and run under DOSBox-X as GR-DOS's `reference-build` does (M1a).
 - [ ] How should `RUN.BAT` start in tests: a test-only floppy copy, or booting the full distribution's HD image (see Disk layout)?
 - [ ] Which GR-DOS kernel gaps will GW-BASIC hit? M3 will show us; see Defect triage.

@@ -69,14 +69,18 @@ The list includes every routine that TK Chia's README names as reconstructed or 
 
 ## Toolchain
 
-Nothing is vendored. `scripts/fetch-grdos` checks out three paths of [gr-dos/gr-dos](https://github.com/gr-dos/gr-dos) at `424fcfef6630ac4e52b71c3b4575522b345e5a6f`. Its scripts then build or download the same tools GR-DOS uses:
+Nothing is vendored. `scripts/fetch-grdos` checks out six paths of [gr-dos/gr-dos](https://github.com/gr-dos/gr-dos) at `424fcfef6630ac4e52b71c3b4575522b345e5a6f`. Its scripts then build or download the same tools GR-DOS uses:
 
 | Tool | Version | License |
 | --- | --- | --- |
 | JWasm | v2.20 at `ac54827ff40b77ecd6e77ed0866a43fc60cd5fe1`, with GR-DOS's 22 patches in `patches/jwasm` | Sybase Open Watcom Public License |
 | Open Watcom `wlink` | snapshot `2026-10-01-Build`, sha256-checked | Sybase Open Watcom Public License |
+| MASM (`MASM.EXE`), reference build only | 5.10, sha256 `1c6286c6…745275f` | MIT (`v4.0/LICENSE`, IBM and Microsoft) |
+| LINK (`LINK.EXE`), reference build only | Overlay Linker 3.65, sha256 `124a3c80…eab1a8a` | MIT (`v4.0/LICENSE`, IBM and Microsoft) |
 
-Neither tool ships with GW-BASIC, so their licenses don't affect the release.
+MASM and LINK are the binaries in GR-DOS's vendored MS-DOS 4.00 tree (`v4.0/src/TOOLS`), the ones its own M1 reference build used. As in GR-DOS (its decision 4), they run only under DOSBox-X on a developer's machine, never in CI. Their exact bytes are fixed by the pinned commit.
+
+None of these tools ships with GW-BASIC, so their licenses don't affect the release.
 
 ## Prior art: TK Chia's restoration
 
