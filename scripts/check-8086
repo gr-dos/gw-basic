@@ -1,0 +1,359 @@
+#!/usr/bin/env perl
+
+use 5.042;
+use warnings;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use OMF qw( read_omf );
+use I8086 qw( decode );
+
+# ABSTRACT: Check that GWBASIC.EXE runs no instruction an 8086 lacks
+
+=head1 SYNOPSIS
+
+ scripts/check-8086 EXE MAP ALLOWLIST OBJDIR SRCDIR [OBJDIR SRCDIR]...
+   (e.g. build/GWBASIC.EXE build/GWBASIC.MAP docs/8086-allowlist
+         build/8086/ms build/src build/8086/oem src/oem)
+
+=head1 DESCRIPTION
+
+Every module is assembled for the 8086, so JWasm refuses any later
+instruction written as one. This checks the executable itself, for what
+that cannot catch: an instruction written as data (C<DB>), which upstream
+does (OEM.H's C<INS86>, C<COMPAR>), and the bytes the linker produced.
+
+Code and data are mixed in GW-BASIC's code segment, so the executable is
+not disassembled from start to end. Each OBJDIR holds the objects of a
+link, assembled as for it but with JWasm's C<-Zd>, so that each records
+where the code of each source line (SRCDIR's F<.ASM>) starts. The map
+(wlink's) gives where each module is in EXE, and the objects' data must
+match EXE there, every byte but those the linker fills in.
+
+From every line's start the check decodes EXE's bytes as the 8086 would
+(F<scripts/lib/I8086.pm>), following each instruction to the next, and
+each direct jump, call and conditional jump to its target, until a return
+or a jump that does not come back. Each instruction decoded must be one an
+8086 has, documented.
+
+Where that runs anything but a line's own instruction, it runs bytes that
+no instruction in the source accounts for: data written as instructions, a
+macro's further instructions, or data mistaken for code after a call that
+does not return to the next byte. Each must be in ALLOWLIST, reviewed, with
+its reason, as:
+
+ MODULE.ASM:LINE HEX  reason
+
+for the bytes run after the instruction on that line of a module, before
+the next line's (HEX, those bytes in order; a line that only jumps there
+accounts for none), or
+
+ macro NAME  reason
+
+for every line that calls the macro NAME, whose expansion may run more
+than one instruction. C<#> begins a comment. An entry that matches nothing
+fails too, so that the list stays current.
+
+Exits 0 if all is well, 1 listing each problem otherwise; the bytes not
+allowed are listed as entries to review.
+
+=cut
+
+sub slurp ($path) {
+  open my $fh, '<:raw', $path or die "unable to read $path: $!\n";
+  local $/;
+  return scalar <$fh>;
+}
+
+sub hex_bytes ($s) { return uc unpack 'H*', $s }
+
+# The EXE's load image.
+sub read_image ($path) {
+  my $exe = slurp($path);
+  die "$path: not an MZ executable\n" unless substr($exe, 0, 2) eq 'MZ';
+  my($last, $pages, undef, $hdr) = unpack 'x2 v4', $exe;
+  my $size = ($pages - 1) * 512 + ($last || 512);
+  die "$path: shorter than its header says\n" if length $exe < $size;
+  return substr $exe, $hdr * 16, $size - $hdr * 16;
+}
+
+# The map's publics, by module name: name => linear address; and its
+# segments' addresses, by name.
+sub read_map ($path) {
+  my(%pubs, %segs, $module);
+  for(split /\r?\n/, slurp($path)) {
+    if(!$module && /^(\S+)\s+\S+\s+\S+\s+([0-9a-f]{4}):([0-9a-f]{4})\s+[0-9a-f]{8}$/i) {
+      $segs{$1} = hex($2) * 16 + hex($3);
+    }
+    elsif(/^Module: (.*?)\(/) {
+      ($module) = $1 =~ m{([^/\\]+)\.OBJ\z}i;
+      $module = uc($module // '');
+    }
+    elsif($module && /^([0-9a-f]{4}):([0-9a-f]{4})[ *+]\s+(\S+)$/i) {
+      $pubs{$module}{$3} = hex($1) * 16 + hex($2);
+    }
+    elsif(/^\+-+\+$/ || /^\s*Address\b/) { }
+    elsif(/^\S/ && !/^Module:/) { undef $module }
+  }
+  return \%pubs, \%segs;
+}
+
+# Where a segment with no public is: the one place in the image where its
+# data is, the bytes the linker fills in aside; undef if none or several.
+sub find_data ($image, $obj, $seg, $masked) {
+  my @data = grep { $_->{seg} == $seg } $obj->{data}->@*;
+  return undef unless @data;
+  my %byte;
+  for my $d (@data) {
+    for my $i (0 .. length($d->{bytes}) - 1) {
+      $byte{$d->{offset} + $i} = substr $d->{bytes}, $i, 1 unless $masked->{$d->{offset} + $i};
+    }
+  }
+  my @at = sort { $a <=> $b } keys %byte;
+  return undef unless @at;
+  my $re = join '', map { defined $byte{$_} ? quotemeta $byte{$_} : '.' } $at[0] .. $at[-1];
+  my @found;
+  while($image =~ /(?=$re)/gs) {
+    push @found, $-[0] - $at[0];
+    last if @found > 1;
+  }
+  return @found == 1 ? $found[0] : undef;
+}
+
+# The first word of a source line, after any label: the mnemonic or the
+# macro it calls.
+sub verb ($text) {
+  $text =~ s/;.*//s;
+  $text =~ s/^\s*[\w\$\@?.]+:(?!:)//;
+  my($word) = $text =~ /^\s*([\w\$\@?.]+)/;
+  return uc($word // '');
+}
+
+my %INSTRUCTION = map { $_ => 1 } qw(
+  AAA AAD AAM AAS ADC ADD AND CALL CBW CLC CLD CLI CMC CMP CMPS CMPSB CMPSW
+  CWD DAA DAS DEC DIV ESC HLT IDIV IMUL IN INC INT INTO IRET JA JAE JB JBE
+  JC JCXZ JE JG JGE JL JLE JMP JNA JNAE JNB JNBE JNC JNE JNG JNGE JNL JNLE
+  JNO JNP JNS JNZ JO JP JPE JPO JS JZ LAHF LDS LEA LES LOCK LODS LODSB
+  LODSW LOOP LOOPE LOOPNE LOOPNZ LOOPZ MOV MOVS MOVSB MOVSW MUL NEG NOP NOT
+  OR OUT POP POPF PUSH PUSHF RCL RCR REP REPE REPNE REPNZ REPZ RET RETF
+  RETN ROL ROR SAHF SAL SAR SBB SCAS SCASB SCASW SHL SHR STC STD STI STOS
+  STOSB STOSW SUB TEST WAIT XCHG XLAT XLATB XOR
+);
+
+# The statements that can have put the bytes run after line $o (or before
+# it, if $o->{before}): those up to the module's next line with code (or
+# from its last before), less directives and comments.
+my %DIRECTIVE = map { $_ => 1 } qw( PUBLIC EXTRN PAGE SUBTTL TITLE ASSUME INCLUDE ), '';
+sub statements ($o, $line_at, $starts, $source) {
+  my @lines = sort { $a <=> $b } map { $line_at->{$_}{line} }
+    grep { $line_at->{$_}{module} eq $o->{module} } @$starts;
+  my($from, $to);
+  if($o->{before}) {
+    ($from) = grep { $_ < $o->{line} } reverse @lines;
+    ($from, $to) = (($from // 0) + 1, $o->{line} - 1);
+  }
+  else {
+    ($to) = grep { $_ > $o->{line} } @lines;
+    ($from, $to) = ($o->{line} + 1, ($to // scalar $source->{$o->{module}}->@*) - 1);
+  }
+  my @s;
+  for my $text ($source->{$o->{module}}->@[$from - 1 .. $to - 1]) {
+    (my $code = $text) =~ s/;.*//s;
+    next if $DIRECTIVE{verb($text)} || $code =~ /\b(SEGMENT|ENDS|EQU)\b|=|^\s*\./i;
+    (my $t = $text) =~ s/^\s+|\s+$//g;
+    $t =~ s/\s+/ /g;
+    push @s, $t;
+  }
+  # The bytes run are at the start; a long stretch of data after them is
+  # left out.
+  push @s, '...' if splice @s, 12;
+  return join ' | ', @s;
+}
+
+sub read_allowlist ($path) {
+  my(%at, %macro, %inline);
+  my $n = 0;
+  for my $line (split /\r?\n/, slurp($path)) {
+    $n++;
+    $line =~ s/#.*//;
+    next unless $line =~ /\S/;
+    my $where = "$path:$n";
+    my $entry;
+    if($line =~ /^\s*macro\s+(\S+)\s+(\d+)\s+\S/) { $entry = $macro{uc $1} = { count => $2 } }
+    elsif($line =~ /^\s*inline\s+(\S+)\s+(\d+)\s+\S/) { $entry = $inline{uc $1} = { count => $2 } }
+    elsif($line =~ /^\s*(\S+\.ASM):(<?\d+)\s+([0-9A-F]+)\s+\S/i) {
+      $entry = $at{uc("$1:$2")} = { hex => uc $3 };
+    }
+    else { die "$where: not an allowlist entry: $line\n" }
+    $entry->{where} = $where;
+  }
+  return \%at, \%macro, \%inline;
+}
+
+sub main (@argv) {
+  die "usage: $0 EXE MAP ALLOWLIST OBJDIR SRCDIR [OBJDIR SRCDIR]...\n"
+    unless @argv >= 5 && @argv % 2;
+  my($exe, $map, $allowlist, @dirs) = @argv;
+  my $image = read_image($exe);
+  my($pubs, $segs) = read_map($map);
+  my($allow_at, $allow_macro, $allow_inline) = read_allowlist($allowlist);
+  my @problems;
+
+  # A call to one of these returns past the bytes after the call.
+  my(%skip, %used_inline);
+  for my $name (sort keys %$allow_inline) {
+    my @at = map { $_->{$name} // () } values %$pubs;
+    die "$allow_inline->{$name}{where}: no public $name in $map\n" unless @at == 1;
+    $skip{$at[0]} = $name;
+  }
+
+  # Where each module's lines start, by linear address.
+  my %line_at;        # address => { module, line, text, verb }
+  my %code_base;      # code segments' bases, for relative jumps
+  my %in_code;        # every address in a module's code segment => the module
+  my %source;         # module => its source lines
+  while(my($objdir, $srcdir) = splice @dirs, 0, 2) {
+    opendir my $dh, $objdir or die "$objdir: $!\n";
+    for my $file (sort grep { /\.OBJ\z/i } readdir $dh) {
+      my($module) = $file =~ /^(.*)\.OBJ\z/i;
+      $module = uc $module;
+      my $obj = read_omf("$objdir/$file");
+      my @source = split /\r?\n/, slurp("$srcdir/$module.ASM"), -1;
+      $source{$module} = \@source;
+      next unless $obj->{lines}->@*;
+      my $mpubs = $pubs->{$module} or die "$map: no module $module\n";
+
+      # Each segment with lines is placed by its publics.
+      my %base;
+      for my $p ($obj->{pubs}->@*) {
+        my $at = $mpubs->{$p->{name}} // next;
+        my $b = $at - $p->{offset};
+        die sprintf("%s: %s's publics disagree on where %s is\n", $map, $module,
+          $obj->{segs}[$p->{seg}]{name}) if defined $base{$p->{seg}} && $base{$p->{seg}} != $b;
+        $base{$p->{seg}} = $b;
+      }
+      my %masked;
+      for my $f ($obj->{fixups}->@*) {
+        $masked{$f->{seg}}{$f->{offset} + $_} = 1 for 0 .. $f->{size} - 1;
+      }
+      my %line_seg = map { $_->{seg} => 1 } $obj->{lines}->@*;
+      for my $seg (sort keys %line_seg) {
+        my $name = $obj->{segs}[$seg]{name};
+        $base{$seg} //= find_data($image, $obj, $seg, $masked{$seg})
+          // die "$module: no public in $name to place it by, and its data is not in $exe just once\n";
+        die "$module: LIDATA in $name, which has code\n"
+          if grep { $_->{seg} == $seg } $obj->{iterated}->@*;
+        # The objects must be the ones linked. A later record writes over
+        # an earlier one (ORG $-1).
+        my %byte;
+        for my $d (grep { $_->{seg} == $seg } $obj->{data}->@*) {
+          $byte{$d->{offset} + $_} = substr $d->{bytes}, $_, 1 for 0 .. length($d->{bytes}) - 1;
+        }
+        for my $off (sort { $a <=> $b } keys %byte) {
+          next if $masked{$seg}{$off};
+          my $at = $base{$seg} + $off;
+          next if $at < length $image && substr($image, $at, 1) eq $byte{$off};
+          die sprintf("%s: %s:%04Xh is not as in %s (at %05Xh): these are not the objects linked\n",
+            $exe, $module, $off, $file, $at);
+        }
+        # The frame relative jumps are in: where the linked segment starts.
+        $code_base{$module}{$seg} = $segs->{$name} // die "$map: no segment $name\n";
+        $in_code{$_} = $module for $base{$seg} .. $base{$seg} + $obj->{segs}[$seg]{length} - 1;
+      }
+      for my $l ($obj->{lines}->@*) {
+        my $at = $base{$l->{seg}} + $l->{offset};
+        my $text = $source[$l->{line} - 1] // die "$module: no line $l->{line}\n";
+        $line_at{$at} = { module => $module, line => $l->{line}, text => $text,
+                          verb => verb($text), base => $code_base{$module}{$l->{seg}} };
+      }
+    }
+  }
+
+  # Each line is known by where it is in its source; bytes before a
+  # module's first line, by the line they come before.
+  my @starts = sort { $a <=> $b } keys %line_at;
+  $line_at{$_}{key} = "$line_at{$_}{module}.ASM:$line_at{$_}{line}" for @starts;
+  my %before;
+  my $owner_of = sub ($t) {
+    return $line_at{$t} if $line_at{$t};
+    my $module = $in_code{$t};
+    my($prev) = grep { $_ <= $t && $line_at{$_}{module} eq $module } reverse @starts;
+    return $line_at{$prev} if defined $prev;
+    my($next) = grep { $_ > $t && $line_at{$_}{module} eq $module } @starts;
+    return $before{$next} //= { $line_at{$next}->%*, key => "$module.ASM:<$line_at{$next}{line}",
+                                verb => '', before => 1 };
+  };
+
+  # Decode from every line, and from the entry point, following the code.
+  my($ip, $cs) = unpack 'x20 v2', slurp($exe);
+  my $entry = $cs * 16 + $ip;
+  die sprintf("%s: the entry point, %05Xh, is in no module's code\n", $exe, $entry) unless $in_code{$entry};
+  my %insn;           # address => decoded instruction
+  my %from;           # address => the line it was first reached from
+  my @work = ((map { [ $_, $line_at{$_} ] } @starts), [ $entry, $owner_of->($entry) ]);
+  while(my $w = shift @work) {
+    my($at, $owner) = @$w;
+    next if $insn{$at};
+    my $i = decode($image, $at, $owner->{base});
+    $insn{$at} = $i;
+    $from{$at} = $owner;
+    push @problems, sprintf('%s: %05Xh: %s', $owner->{key}, $at, $i->{bad}) if $i->{bad};
+    my $next = $at + $i->{len};
+    if($i->{flow} eq 'call' && defined $i->{target} && defined(my $name = $skip{$i->{target}})) {
+      $next += $allow_inline->{$name}{count};
+      $used_inline{$name} = 1;
+    }
+    if($i->{flow} =~ /^(next|cond|call)\z/) {
+      if(($in_code{$next} // '') eq $owner->{module}) { push @work, [ $next, $line_at{$next} // $owner ] }
+      else { push @problems, sprintf('%s: %05Xh: runs off the end of the module', $owner->{key}, $at) }
+    }
+    if(defined $i->{target} && $i->{flow} =~ /^(cond|call|jump)\z/) {
+      my $t = $i->{target};
+      if($in_code{$t}) { push @work, [ $t, $owner_of->($t) ] }
+      else { push @problems, sprintf('%s: %05Xh: jumps to %05Xh, outside the code', $owner->{key}, $at, $t) }
+    }
+  }
+
+  # What each line runs beyond its own first instruction.
+  my(%extra, %owner);  # line key => [ bytes, in address order ]; its line
+  for my $at (sort { $a <=> $b } keys %insn) {
+    next if $line_at{$at};
+    my $o = $from{$at};
+    push $extra{$o->{key}}->@*, substr $image, $at, $insn{$at}{len};
+    $owner{$o->{key}} = $o;
+  }
+  my(%used_at, %used_macro);
+  for my $key (sort { $owner{$a}{module} cmp $owner{$b}{module} || $owner{$a}{line} <=> $owner{$b}{line} } keys %extra) {
+    my $o = $owner{$key};
+    my $hex = join '', map { hex_bytes($_) } $extra{$key}->@*;
+    my $n = $extra{$key}->@*;
+    my $m = $o->{before} || $INSTRUCTION{$o->{verb}} ? undef : $allow_macro->{$o->{verb}};
+    if($m && $m->{count} == $n) {
+      $used_macro{$o->{verb}} = 1;
+      next;
+    }
+    my $a = $allow_at->{uc $key};
+    if($a && $a->{hex} eq $hex) {
+      $used_at{uc $key} = 1;
+      next;
+    }
+    push @problems, $INSTRUCTION{$o->{verb}} || $o->{before}
+      ? "$key $hex  not allowed; from: " . statements($o, \%line_at, \@starts, \%source)
+      : "$key $hex  not allowed: macro $o->{verb} runs $n more instructions";
+  }
+  push @problems, "$allow_at->{$_}{where}: matches nothing: $_" for grep { !$used_at{$_} } sort keys %$allow_at;
+  push @problems, "$allow_macro->{$_}{where}: matches nothing: macro $_"
+    for grep { !$used_macro{$_} } sort keys %$allow_macro;
+  push @problems, "$allow_inline->{$_}{where}: matches nothing: inline $_"
+    for grep { !$used_inline{$_} } sort keys %$allow_inline;
+
+  if(@problems) {
+    say STDERR for @problems;
+    say STDERR "check-8086: ", scalar(@problems), " problems";
+    return 1;
+  }
+  printf "check-8086: %d instructions from %d lines, all 8086; %d lines run more than their own, all allowed\n",
+    scalar(keys %insn), scalar(@starts), scalar(keys %extra);
+  return 0;
+}
+
+exit main(@ARGV);
