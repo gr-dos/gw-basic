@@ -1,0 +1,74 @@
+#!/usr/bin/env perl
+
+use 5.042;
+use warnings;
+
+# ABSTRACT: Check that the feature matrix names tests that exist and use its words
+
+=head1 SYNOPSIS
+
+ scripts/check-features MATRIX TESTDIR
+   (e.g. docs/features.md tests/bas)
+
+=head1 DESCRIPTION
+
+Reads every table in MATRIX that has a C<Status> and a C<Test> column. In
+each row the status must be C<in>, C<stub> or C<out>, and the test column
+must name one or more tests, separated by commas, each of them
+F<TESTDIR/NAME.BAS>. Each word written in backticks in the row's first
+column (the first name in it: C<KEY> for C<`KEY n,`>; marks such as C<+>
+and C<&H> are skipped) must appear in one of the row's tests, so that a
+test the matrix names does use what the row is about.
+
+Says what is wrong, a line for each, and exits 1 if anything is.
+
+=cut
+
+@ARGV == 2 or die "usage: $0 MATRIX TESTDIR\n";
+my ($matrix, $dir) = @ARGV;
+
+sub slurp ($path) {
+  open my $fh, '<:raw', $path or die "$path: $!\n";
+  local $/;
+  return scalar <$fh>;
+}
+
+sub cells ($line) {
+  my @c = split /\s*\|\s*/, $line =~ s/\A\s*\|\s*//r =~ s/\s*\|\s*\z//r, -1;
+  return @c;
+}
+
+my (@bad, %text, $status, $test, $rows);
+my $n = 0;
+for my $line (split /\n/, slurp($matrix)) {
+  $n++;
+  unless($line =~ /\A\|/) { undef $status; next }
+  my @c = cells($line);
+  if(!defined $status) {
+    my %col = map { $c[$_] => $_ } 0 .. $#c;
+    ($status, $test) = @col{qw( Status Test )};
+    $status = -1 unless defined $status && defined $test;
+    next;
+  }
+  next if $status < 0 || $line =~ /\A\|\s*-/;
+  $rows++;
+  my $where = "$matrix:$n";
+  push @bad, "$where: status '$c[$status]' is not in, stub or out" unless $c[$status] =~ /\A(?:in|stub|out)\z/;
+  my @tests = split /\s*,\s*/, $c[$test];
+  push @bad, "$where: no test" unless @tests;
+  my @have;
+  for my $t (@tests) {
+    if($t !~ /\A[A-Z][A-Z0-9_]{0,7}\z/) { push @bad, "$where: '$t' is not a test name"; next }
+    my $path = "$dir/$t.BAS";
+    if(!-f $path) { push @bad, "$where: no test $path"; next }
+    push @have, $text{$t} //= uc slurp($path);
+  }
+  next unless @have == @tests;
+  for my $word (map { /([A-Z][A-Z0-9]+\$?)/ ? $1 : () } $c[0] =~ /`([^`]+)`/g) {
+    push @bad, "$where: $word is in none of " . join(', ', @tests)
+      unless grep { /(?<![A-Z0-9])\Q$word\E(?![A-Z0-9])/ } @have;
+  }
+}
+$rows or push @bad, "$matrix: no table with Status and Test columns";
+if(@bad) { say STDERR for @bad; exit 1 }
+say "$matrix: $rows rows, each test there and using its words";

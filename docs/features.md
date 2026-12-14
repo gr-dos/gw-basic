@@ -110,7 +110,7 @@ come from running this build (error numbers as `ERR` gives them).
 | `SOUND` | stub | DEVICES | accepted, silent |
 | `STOP` | in | DIRECT | then a typed statement and `CONT` |
 | `SWAP` | in | ARRAYS | |
-| `SYSTEM` | in | every test | |
+| `SYSTEM` | in | SMOKE | every test ends with it |
 | `TIME$ =` | in | CLOCK | sets DOS's time |
 | `TRON`, `TROFF` | in | CONTROL | the line numbers, read back with `SCREEN()` |
 | `WAIT` | in | MEMORY | |
