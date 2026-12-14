@@ -1,0 +1,163 @@
+#!/usr/bin/env perl
+
+use 5.042;
+use warnings;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use File::Find qw( find );
+use File::Path qw( make_path );
+use OutDir qw( reset_outdir );
+
+# ABSTRACT: Two clean builds give identical bytes
+
+=head1 SYNOPSIS
+
+ scripts/check-determinism WORKDIR
+ scripts/check-determinism --reference WORKDIR
+
+=head1 DESCRIPTION
+
+The determinism check (F<docs/DESIGN.md>, "Reproducibility checks").
+
+The Linux build: the checkout, less F<build/> and F<.git/>, is copied twice
+under WORKDIR, at paths of different lengths, so that nothing may depend
+on where it is built. Each copy shares this checkout's fetched tools
+(F<build/tools>) and runs C<make gwbasic>. Every file the two builds wrote
+under F<build/src>, F<build/analysis> and F<build/oem>, and
+F<build/GWBASIC.EXE>, must be the same in both.
+
+With C<--reference>, the MASM build instead (local only, needs dosbox-x):
+a second F<scripts/reference-build> of the prepared tree, into WORKDIR,
+must give the same objects and F<GWBASIC.EXE> as F<build/masm> (C<make
+reference>).
+
+Two builds that both leave something out would compare equal, so each
+build must also hold everything it should, worked out from the sources
+rather than from what the builds wrote: the prepared tree's files as
+F<t/golden/SHA256SUMS> lists them, an object for each of its F<.ASM>
+files and for each F<src/oem/*.ASM>, and the executable, none of them
+empty. A directory that is missing or cannot be read fails the check.
+
+WORKDIR is deleted and made again, so it must be safe to delete
+(F<scripts/lib/OutDir.pm>): outside the checkout or under its F<build/>,
+and missing, empty, or made by this script before. Otherwise nothing is
+deleted.
+
+=cut
+
+my $root = "$FindBin::Bin/..";
+
+sub fail ($msg) { die "check-determinism: $msg\n" }
+
+# Every file under $dir, relative to it; fails if $dir is missing or any
+# directory in it cannot be read.
+sub files ($dir) {
+  fail "$dir: missing" unless -d $dir;
+  my @files;
+  find({
+    no_chdir => 1,
+    wanted => sub {
+      if(-d $_) {
+        opendir(my $dh, $_) or fail "$_: cannot read it: $!";
+      } elsif(-f _) {
+        push @files, substr($_, length($dir) + 1);
+      }
+    },
+  }, $dir);
+  return @files;
+}
+
+sub slurp ($path) {
+  open my $fh, '<:raw', $path or fail "$path: $!";
+  local $/;
+  my $data = <$fh>;
+  fail "$path: $!" unless defined $data;
+  return $data;
+}
+
+# Run a command with its output to $log; on failure show the log and fail.
+sub run_logged ($log, $what, @cmd) {
+  system('sh', '-c', '"$@" > "$0" 2>&1', $log, @cmd) == 0
+    or do { print STDERR -f $log ? slurp($log) : ''; fail "$what failed" };
+}
+
+# The prepared tree's files, and Microsoft's objects, from t/golden.
+sub prepared () {
+  my @files = map { (split ' ', $_, 2)[1] } grep { /\S/ } split /\n/, slurp("$root/t/golden/SHA256SUMS");
+  fail "t/golden/SHA256SUMS lists no files" unless @files;
+  return @files;
+}
+sub ms_objects () { map { s/\.ASM\z/.OBJ/r } grep { /\.ASM\z/ } prepared() }
+
+sub oem_objects ($checkout) {
+  opendir my $dh, "$checkout/src/oem" or fail "$checkout/src/oem: $!";
+  my @oem = map { s/\.ASM\z/.OBJ/r } sort grep { /\.ASM\z/ } readdir $dh;
+  fail "$checkout/src/oem has no modules" unless @oem;
+  return @oem;
+}
+
+# Compare builds $x and $y: every file under the directories @$dirs of
+# either, and the files @$files. Each of @expected must be in both and not
+# empty. Prints a summary, or every problem and fails.
+sub compare ($what, $x, $y, $dirs, $files, @expected) {
+  my @problems;
+  for my $p (@expected) {
+    for my $top ($x, $y) {
+      if(!-f "$top/$p") { push @problems, "$top/$p: missing" }
+      elsif(-z _)       { push @problems, "$top/$p: empty" }
+    }
+  }
+  my %all = map { $_ => 1 } @$files;
+  for my $d (@$dirs) {
+    $all{"$d/$_"} = 1 for files("$x/$d"), files("$y/$d");
+  }
+  for my $p (sort keys %all) {
+    my($in_x, $in_y) = (-f "$x/$p", -f "$y/$p");
+    next unless $in_x || $in_y;    # missing from both: reported above if expected
+    if(!$in_x || !$in_y) {
+      push @problems, "$p: in one build only";
+    } elsif(slurp("$x/$p") ne slurp("$y/$p")) {
+      push @problems, "$p: differs";
+    }
+  }
+  if(@problems) {
+    say STDERR "check-determinism: $_" for @problems;
+    fail scalar(@problems) . " problems ($x, $y)";
+  }
+  printf "check-determinism: %s are identical: %d files, among them GWBASIC.EXE (%d bytes)\n",
+    $what, scalar(keys %all), -s "$x/GWBASIC.EXE";
+}
+
+sub linux ($work) {
+  fail "no build/tools: run make first" unless -d "$root/build/tools";
+  my $tar = "$work/checkout.tar";
+  system('tar', '-C', $root, '--exclude=./build', '--exclude=./.git', '-cf', $tar, '.') == 0
+    or fail "cannot copy the checkout";
+  my @builds;
+  for my $copy ('a', 'longer/path/b') {
+    my $dir = "$work/$copy";
+    make_path("$dir/build");
+    system('tar', '-C', $dir, '-xf', $tar) == 0 or fail "cannot copy the checkout to $dir";
+    symlink("$root/build/tools", "$dir/build/tools") or fail "$dir/build/tools: $!";
+    run_logged("$dir.log", "the build in $dir", 'make', '-C', $dir, 'gwbasic');
+    push @builds, "$dir/build";
+  }
+  compare('two clean builds', @builds, [ qw( src analysis oem ) ], [ 'GWBASIC.EXE' ],
+    (map { "src/$_" } prepared(), 'PREPARE.LOG'), (map { "analysis/$_" } ms_objects()),
+    (map { "oem/$_" } oem_objects("$work/a")), 'GWBASIC.EXE');
+}
+
+sub reference ($work) {
+  my $first = "$root/build/masm";
+  fail "no build/masm: run make reference" unless -d "$first/OBJ";
+  my $second = "$work/masm";
+  run_logged("$work/build.log", 'the second reference build',
+    "$root/scripts/reference-build", "$root/build/src", "$root/src/oem", $second);
+  compare('two MASM/LINK builds', $first, $second, [ qw( OBJ OEMOBJ ) ], [ 'GWBASIC.EXE' ],
+    (map { "OBJ/$_" } ms_objects()), (map { "OEMOBJ/$_" } oem_objects($root)), 'GWBASIC.EXE');
+}
+
+my $ref = @ARGV && $ARGV[0] eq '--reference' ? shift @ARGV : undef;
+die "usage: $0 [--reference] WORKDIR\n" unless @ARGV == 1;
+my $work = eval { reset_outdir($ARGV[0], 'check-determinism') } // fail $@ =~ s/\n\z//r;
+$ref ? reference($work) : linux($work);

@@ -8,10 +8,12 @@ use Fake qw( checkout write_file read_file run fake );
 
 # scripts/link-compare in a fake checkout, linking through the real
 # scripts/link-gwbasic with t/fake/wlink, whose "executable" is the listed
-# objects concatenated.
+# objects concatenated, and t/fake's GR-DOS scripts, which wrap it in
+# "LINK(" and ")".
 my $co = checkout('link-compare', 'link-gwbasic', 'lib/link-order.sh');
 fake('wlink', "$co/watcom/binl64/wlink");
-my %env = (WATCOM => "$co/watcom");
+fake($_, "$co/gr-dos/scripts/$_") for qw( mslink-layout msexe );
+my %env = (WATCOM => "$co/watcom", GRDOS => "$co/gr-dos");
 
 # The prepared source, as few modules as the link order allows, and ours.
 my $src = "$co/build/src";
@@ -50,8 +52,8 @@ sub compare ($dirs, %more) {
 subtest 'identical objects' => sub {
   my ($status, $out) = compare([ objs(%good, OEMA => 'o') ]);
   is $status, 0, 'pass' or diag $out;
-  like $out, qr/identical executables \(5 bytes, 4 \+ 1 modules\)/, 'says so';
-  is read_file("$co/build/work/masm/GWBASIC.EXE"), 'gboiz', 'linked in start-up order';
+  like $out, qr/identical executables \(11 bytes, 4 \+ 1 modules\)/, 'says so';
+  is read_file("$co/build/work/masm/GWBASIC.EXE"), 'LINK(gboiz)', 'linked in start-up order';
 };
 
 subtest 'different objects' => sub {

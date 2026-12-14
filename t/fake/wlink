@@ -27,7 +27,7 @@ while(<$fh>) {
   $directives .= $_;
   $name = $1 if /^name (\S+)/;
   $map = $1 if /^option .*\bmap=([^,\s]+)/;
-  push @files, $1 if /^file (\S+)/;
+  push @files, $1 // $2 if /^file (?:'([^']*)'|(\S+))$/;
 }
 my $exe = '';
 for my $f (@files) {
