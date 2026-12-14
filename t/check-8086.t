@@ -247,7 +247,7 @@ subtest 'addresses taken' => sub {
   ($status, $out) = module(\@table, "data TEST.ASM:1+5-6  the table\nTEST.ASM:1 90  RTN: NOP\n");
   is $status, 0, 'the table data, the routine code: pass' or diag $out;
   like $out, qr/the entry point and 1 addresses taken, all 8086/, 'decoded from the routine';
-  like $out, qr/1 jumps and calls through a register or memory, which can reach only the 1 addresses of code taken \(another 1 are of data/,
+  like $out, qr/1 jumps and calls through a register or memory; 1 addresses of code taken, all decoded, and 1 of data/,
     'counts the indirect jump and the addresses';
   ($status, $out) = module(\@table, "data TEST.ASM:1+6-6  not the table\nTEST.ASM:1 90  RTN: NOP\n");
   isnt $status, 0, 'a range that leaves the table out: fail';
