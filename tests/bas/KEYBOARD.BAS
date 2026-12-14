@@ -29,12 +29,12 @@
 601 ' CHR$(0)+"F1"). An AT BIOS or later says where the buffer is, at
 602 ' 0040:0080 and 0082; the PC and XT BIOS have no such words, and the
 603 ' buffer at 001E to 003D, so that is used unless those make sense. It
-604 ' holds one key fewer than its words. No room, or a head or tail outside
-605 ' the buffer: the test says so, and stops
+604 ' holds one key fewer than its words. No room, or a head or tail not on
+605 ' a key's word in the buffer: the test says so, and stops
 610 DEF SEG=&H40: S=PEEK(&H80)+256*PEEK(&H81): E=PEEK(&H82)+256*PEEK(&H83)
 620 IF S<&H1E OR E>&H3FE OR E<S+4 OR ((S OR E) AND 1)=1 THEN S=&H1E: E=&H3E
 630 H=PEEK(&H1A)+256*PEEK(&H1B): T=PEEK(&H1C)+256*PEEK(&H1D): KN=LEN(K$): IF K$=CHR$(0)+"F1" THEN KN=1
-640 IF H<S OR H>=E OR T<S OR T>=E THEN PRINT #1,"HEAD OR TAIL OUTSIDE THE BUFFER": CLOSE: SYSTEM
+640 IF H<S OR H>=E OR T<S OR T>=E OR ((H OR T) AND 1)=1 THEN PRINT #1,"HEAD OR TAIL NOT A KEY IN THE BUFFER": CLOSE: SYSTEM
 650 IF (E-S)/2-1-((T-H+E-S) MOD (E-S))/2<KN THEN PRINT #1,"NO ROOM FOR";KN;"KEYS": CLOSE: SYSTEM
 660 IF K$=CHR$(0)+"F1" THEN KA=0: KC=&H3B: GOSUB 680 ELSE FOR KI=1 TO KN: KA=ASC(MID$(K$,KI,1)): KC=0: GOSUB 680: NEXT
 670 POKE &H1C,T AND 255: POKE &H1D,T\256: DEF SEG: RETURN

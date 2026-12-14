@@ -43,11 +43,12 @@
 705 ' C is a CR
 706 ' The buffer is where 0040:0080 and 0082 say, if they make sense (an AT
 707 ' BIOS or later); else 001E to 003D, as the PC and XT BIOS have it. No
-708 ' room, or a head or tail outside it: the test says so, and stops
+708 ' room, or a head or tail not on a key's word in it: the test says so,
+709 ' and stops
 710 DEF SEG=&H40: S=PEEK(&H80)+256*PEEK(&H81): E=PEEK(&H82)+256*PEEK(&H83)
 715 IF S<&H1E OR E>&H3FE OR E<S+4 OR ((S OR E) AND 1)=1 THEN S=&H1E: E=&H3E
 720 H=PEEK(&H1A)+256*PEEK(&H1B): T=PEEK(&H1C)+256*PEEK(&H1D): R$=""
-725 IF H<S OR H>=E OR T<S OR T>=E THEN R$="HEAD OR TAIL OUTSIDE THE BUFFER" ELSE IF (E-S)/2-1-((T-H+E-S) MOD (E-S))/2<LEN(K$) THEN R$="NO ROOM FOR"+STR$(LEN(K$))+" KEYS"
+725 IF H<S OR H>=E OR T<S OR T>=E OR ((H OR T) AND 1)=1 THEN R$="HEAD OR TAIL NOT A KEY IN THE BUFFER" ELSE IF (E-S)/2-1-((T-H+E-S) MOD (E-S))/2<LEN(K$) THEN R$="NO ROOM FOR"+STR$(LEN(K$))+" KEYS"
 730 IF R$<>"" THEN DEF SEG: OPEN "A",#1,"RESULT.TXT": PRINT #1,R$: CLOSE: SYSTEM
 735 FOR I=1 TO LEN(K$): K=ASC(MID$(K$,I,1)): A=0: C=&H3A+K-48
 740 IF K=48 THEN C=&H44
