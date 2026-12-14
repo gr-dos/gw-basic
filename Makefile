@@ -15,6 +15,8 @@
 #                        (scripts/run-tests)
 #   make harness-test    check the harness fails as it should, on tests/harness
 #                        (scripts/harness-test)
+#   make test            all four: smoke, oem-test, run-tests, harness-test
+#   make unit            run the tests in t/
 #   make check           run the tests in t/; check upstream/, that the prepared
 #                        tree matches t/golden/, that docs/symbols.md is
 #                        current and agrees with a trial link, that two clean
@@ -44,7 +46,7 @@ CHK8086  := build/8086
 TOOLS    := build/tools.env
 JWFLAGS  := -q -Zm -Zj -fpc
 
-.PHONY: all prepare analysis symbols gwbasic smoke oem-test run-tests harness-test check test check-upstream \
+.PHONY: all prepare analysis symbols gwbasic smoke oem-test run-tests harness-test check test unit check-upstream \
         check-determinism check-identity check-8086 \
         check-prepare check-symbols golden reference check-reference \
         smoke-reference clean FORCE
@@ -156,9 +158,12 @@ docs/symbols.md: $(OBJ)/.stamp scripts/symbol-report
 	scripts/symbol-report $(SRC) $(OBJ) > $@.tmp
 	mv $@.tmp $@
 
-check: test check-upstream check-prepare check-symbols check-determinism check-identity check-8086
+check: unit check-upstream check-prepare check-symbols check-determinism check-identity check-8086
 
-test:
+# Everything that runs GW-BASIC under GR-DOS in QEMU.
+test: smoke oem-test run-tests harness-test
+
+unit:
 	prove t
 
 check-upstream:

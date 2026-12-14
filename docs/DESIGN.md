@@ -73,7 +73,7 @@ The MASM build exists only to prove the JWasm build correct. CI runs only the Li
 | `scripts/` | `prepare-tree`, `fetch-grdos`, `fetch-jwasm`, `fetch-watcom`, `tools-env`, `check-upstream`, `symbol-report`, `trial-link` (M0); `reference-build`, `link-compare`, `link-gwbasic`, `smoke-test`, `oem-test`, `fetch-grdos-image` (M1a); `run-tests`, `harness-test` (M1b); `check-8086`, `check-determinism` (M2) |
 | `tests/` | `oem/`: DOS programs that test one OEM module (M1a); `bas/`: `.BAS` tests with golden output, run by the harness (M1b), growing into the corpus (M3); `harness/`: tests that fail on purpose, to test the harness (M1b) |
 | `docs/` | `provenance.md`, `symbols.md` (M0); `oem-interface.md` (M1a); `reference-build.sha256`, `8086-allowlist.txt` (M2); feature matrix, dialect notes (later) |
-| `Makefile` | `make` builds `build/GWBASIC.EXE`, `make check` runs both reproducibility checks, `make test` runs QEMU, `make dist` makes the zip. For now `make test` runs `t/`, and the QEMU harness is `make run-tests`; M3 settles the names |
+| `Makefile` | `make` builds `build/GWBASIC.EXE`, `make check` runs both reproducibility checks, `make test` runs everything under QEMU (`smoke`, `oem-test`, `run-tests`, `harness-test`), `make unit` the Perl tests in `t/` (part of `make check`), `make dist` makes the zip |
 
 ### Reproducibility checks
 

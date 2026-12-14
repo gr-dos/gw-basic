@@ -30,7 +30,8 @@ make or the shell treat specially: make cannot handle them.
 ```sh
 make          # prepare build/src, assemble all 34 modules and src/oem,
               # write docs/symbols.md, link build/GWBASIC.EXE
-make check    # tests pass; upstream/ is unmodified; build/src matches t/golden/;
+make check    # unit tests (make unit, t/) pass; upstream/ is unmodified;
+              # build/src matches t/golden/;
               # docs/symbols.md is current and agrees with a trial link;
               # two clean builds are identical; GWBASIC.EXE is the one
               # MASM and LINK make (docs/reference-build.sha256), and runs
@@ -43,6 +44,7 @@ make run-tests # run tests/bas/*.BAS unattended from a C: disk; each result
               # comes back on COM1 and must match its .OUT file, and each
               # screen a test saves must match its golden NAME-SNAP.png
 make harness-test # check the harness fails as it should, on tests/harness
+make test     # all four of these
 ```
 
 These also need `qemu-system-i386` and mtools. They download GR-DOS's
