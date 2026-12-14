@@ -14,7 +14,8 @@ fake('wlink', "$co/watcom/binl64/wlink");
 fake($_, "$co/gr-dos/scripts/$_") for qw( mslink-layout msexe );
 my %env = (WATCOM => "$co/watcom", GRDOS => "$co/gr-dos");
 
-my $ms  = "$co/build/ms";
+# A space and a wildcard in a path: each object is still one argument.
+my $ms  = "$co/build/ms dir*";
 my $oem = "$co/build/oem";
 write_file("$ms/$_.OBJ", "<$_>") for qw( BIBOOT GWDATA GWMAIN ITSA86 ADVGRP );
 write_file("$oem/$_.OBJ", "<$_>") for qw( OEMSCN OEMDEV );
@@ -97,6 +98,14 @@ subtest 'required modules' => sub {
   my ($status, $out) = run(\%env, "$co/scripts/link-gwbasic", $exe, $ms, $empty);
   isnt $status, 0, 'no OEM objects: fails';
   like $out, qr/no OEM modules/, 'says so';
+};
+
+subtest 'a path with a quote' => sub {
+  my $q = "$co/build/o'q";
+  write_file("$q/$_.OBJ", "<$_>") for qw( OEMSCN );
+  my ($status, $out) = run(\%env, "$co/scripts/link-gwbasic", $exe, $ms, $q);
+  isnt $status, 0, 'fails, as wlink could not read it';
+  like $out, qr/a path with ' in it/, 'says so';
 };
 
 done_testing;

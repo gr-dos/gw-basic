@@ -2,7 +2,8 @@
 #
 # Needs Perl 5.42 as `perl` on PATH, plus a C compiler, make, git, curl and
 # xz to fetch and build GR-DOS's pinned JWasm and Open Watcom into
-# build/tools.
+# build/tools. The checkout's path must not contain spaces or other
+# characters that make or the shell treat specially.
 #
 #   make                 prepare the tree, assemble every module, write
 #                        docs/symbols.md, and link build/GWBASIC.EXE

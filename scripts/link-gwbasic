@@ -36,15 +36,22 @@ order=$(link_order "$(modules "$ms")" "$(modules "$oem")") || exit 1
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-objs=$(echo "$order" | while read -r set m; do
+# The objects, in order, as the positional parameters: one argument each,
+# whatever their paths hold. wlink reads a quoted name whole, but not one
+# holding the quote.
+set --
+while read -r set m; do
   eval "dir=\$$set"
-  echo "$dir/$m.OBJ"
-done)
+  case $dir in *"'"*) echo "$0: $dir: a path with ' in it" >&2; exit 1;; esac
+  set -- "$@" "$dir/$m.OBJ"
+done <<EOF
+$order
+EOF
 {
   echo 'format dos'
   echo 'name GWBASIC.EXE'
   echo 'option quiet, map=GWBASIC.MAP, packcode=0, packdata=0'
-  echo "$objs" | sed 's/^/file /'
+  for obj in "$@"; do printf "file '%s'\n" "$obj"; done
 } > "$tmp/gwbasic.lnk"
 
 (cd "$tmp" && "$WATCOM/binl64/wlink" @gwbasic.lnk) > "$tmp/link.out" 2>&1 \
@@ -55,9 +62,7 @@ if grep -v -x 'Warning! W1014: stack segment not found' "$tmp/link.out" | grep -
   exit 1
 fi
 
-# The object paths are this script's, without spaces: one argument each.
-# shellcheck disable=SC2086
-"$GRDOS/scripts/mslink-layout" --segments $objs > "$tmp/segments" \
+"$GRDOS/scripts/mslink-layout" --segments "$@" > "$tmp/segments" \
   || { echo "$0: mslink-layout failed" >&2; exit 1; }
 "$GRDOS/scripts/msexe" --layout "$tmp/segments" "$tmp/GWBASIC.EXE" "$tmp/LINK.EXE" \
   || { echo "$0: msexe failed" >&2; exit 1; }

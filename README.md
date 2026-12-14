@@ -24,7 +24,8 @@ serial ports and printers are stubs so far.
 
 Needs Perl 5.42 as `perl`, a C compiler, make, git, curl and xz. JWasm and
 Open Watcom are fetched and built into `build/tools` at the versions GR-DOS
-pins.
+pins. The checkout's path must not contain spaces or other characters that
+make or the shell treat specially: make cannot handle them.
 
 ```sh
 make          # prepare build/src, assemble all 34 modules and src/oem,
