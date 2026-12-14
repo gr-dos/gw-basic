@@ -40,12 +40,15 @@ instruction to the next, and each direct jump and call, near or far, to
 its target, until a return or a jump that does not come back. Each
 instruction decoded must be one an 8086 has, documented.
 
-A jump or call through a register or memory has no target to follow. It
-can only go where the program put an address, and a program loaded
-anywhere can only put the address of code there by having the linker fill
-it in: a fixup, in a table (C<DW label>) or an instruction (C<MOV
-AX,OFFSET label>). So every fixup that takes the address of something in
-a code segment (class C<CODE...>) is followed too: the address must be
+A jump or call through a register or memory has no target to follow. In
+a program loaded anywhere, the address of code is usually put somewhere
+by having the linker fill it in: a fixup, in a table (C<DW label>) or an
+instruction (C<MOV AX,OFFSET label>). So every fixup that takes the
+address of something in a code segment (class C<CODE...>) is followed
+too. This does not prove that each indirect jump or call can go only to
+one of them: it finds the code whose address the program takes, which is
+where such jumps and calls go unless an address is made otherwise
+(below). The address must be
 where an instruction decoded starts, and if nothing has decoded it yet,
 decoding starts there. Many such addresses are of data kept in the code
 segment (tables, messages, constants), which must instead be listed as
@@ -416,7 +419,12 @@ sub main (@argv) {
         my $d = $def{$name} // die "$module: $name is defined by no object\n";
         ($tmod, $tseg, $offset) = ($d->[0], $d->[1]{seg}, $d->[1]{offset});
       }
-      else { next }
+      else {
+        # A group or a frame number as the target: none here, and what it
+        # points at would not be known.
+        die sprintf("%s: a fixup at %s+%04Xh whose target is a %s, which this does not follow\n",
+          $module, $obj->{segs}[$f->{seg}]{name}, $f->{offset}, $t->{kind} eq 'grp' ? 'group' : 'frame');
+      }
       my $s = $obj{$tmod}{segs}[$tseg];
       next unless $s->{class} =~ /^CODE/i;
       my $word = join '', map { $obj->{bytes}{$f->{seg}}{$f->{offset} + $_} // "\0" } 0, 1;
@@ -572,8 +580,8 @@ sub main (@argv) {
   }
   my %taken_at = map { $_->{at} => 1 } @taken;
   printf "check-8086: %d instructions, from %d lines, the entry point and %d addresses taken, all 8086;"
-    . " %d lines run more than their own, all allowed; %d jumps and calls through a register or memory,"
-    . " which can reach only the %d addresses of code taken (another %d are of data, as reviewed)\n",
+    . " %d lines run more than their own, all allowed; %d jumps and calls through a register or memory;"
+    . " %d addresses of code taken, all decoded, and %d of data, as reviewed\n",
     scalar(keys %insn), scalar(@starts), scalar(keys %taken_decoded), scalar(keys %extra),
     scalar(grep { $_->{indirect} } values %insn), scalar(keys %taken_at) - scalar(keys %taken_data),
     scalar(keys %taken_data);

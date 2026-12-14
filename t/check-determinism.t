@@ -111,9 +111,13 @@ subtest 'a work directory that is not safe to delete' => sub {
   write_file("$tmp/real/keep", 'mine');
   symlink "$tmp/real", "$tmp/link" or die;
   make_path("$co/scripts/out");
+  # From outside, into the checkout but not build/: it would be copied.
+  symlink "$co/scripts/out", "$tmp/into" or die;
   for([ $co, qr/refusing to overwrite the checkout/ ],
       [ "$co/..", qr/refusing to overwrite the checkout/ ],
       [ "$co/scripts/out", qr/must be under build\// ],
+      [ "$tmp/into", qr/must be under build\// ],
+      [ "$tmp/into/../../build/../scripts/out", qr/must be under build\// ],
       [ $populated, qr/not made by check-determinism/ ],
       [ "$tmp/link", qr/not a directory|not made by check-determinism/ ]) {
     my($dir, $why) = @$_;
@@ -124,6 +128,20 @@ subtest 'a work directory that is not safe to delete' => sub {
   is read_file("$populated/keep"), 'mine', 'nothing deleted';
   is read_file("$tmp/real/keep"), 'mine', 'nor through the link';
   ok -e "$co/scripts/check-determinism", 'nor in the checkout';
+};
+
+subtest 'the work directory is not in the copies' => sub {
+  # In the checkout's build/, and through a link from outside to there:
+  # neither copy may hold the work directory, its archive or the other copy.
+  symlink "$co/build", "$tmp/to-build" or die;
+  my $was = $work;
+  for my $w ("$co/build/det", "$tmp/to-build/det2") {
+    $work = $w;
+    my($status, $out) = check_with([ '! find . -name checkout.tar -o -name longer | grep .' ]);
+    is $status, 0, "$w: pass" or diag $out;
+    ok -e "$co/build/" . ($w =~ s{.*/}{}r) . '/checkout.tar', 'it was in the checkout\'s build/';
+  }
+  $work = $was;
 };
 
 subtest 'usage' => sub {

@@ -65,7 +65,10 @@ contents are not read.
 
 =back
 
-It dies on a record it cannot read and on 32-bit records.
+It dies on a record it cannot read, on 32-bit records, and on any record
+but those above and THEADR, LHEADR, COMENT, MODEND and GRPDEF, which hold
+nothing these need: a COMDEF, LPUBDEF or COMDAT, say, would define symbols
+or data this does not read.
 
 =cut
 
@@ -102,6 +105,12 @@ sub name ($r) {
 }
 
 sub more ($r) { return $r->{pos} < length $r->{body} }
+
+# The records that hold nothing a check of the code needs: the module's
+# name, comments, its end, and groups (which only name segments together).
+# Any other record not read here is refused, so that nothing that defines
+# symbols, data or fixups is passed over.
+my %IGNORED = map { $_ => 1 } 0x80, 0x82, 0x88, 0x8A, 0x9A;   # THEADR LHEADR COMENT MODEND GRPDEF
 
 # The bytes a fixup's location covers, by its type.
 my %LOCSIZE = (0 => 1, 1 => 2, 2 => 2, 3 => 4, 4 => 1, 5 => 2);
@@ -213,6 +222,9 @@ sub read_omf ($path) {
     }
     elsif($type & 1 && $type >= 0x88) {
       die "$r->{where}: a 32-bit record\n";
+    }
+    elsif(!$IGNORED{$type}) {
+      die "$r->{where}: a record this reader does not handle\n";
     }
   }
   return { segs => [ undef, @segs ], pubs => \@pubs, data => \@data,
