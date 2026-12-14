@@ -91,11 +91,23 @@ subtest 'not the 8086' => sub {
     [ '8DC0',   qr/memory operand/,  'LEA AX,AX' ],
     [ 'FFD8',   qr/memory operand/,  'CALL FAR AX' ],
     [ '8EE0',   qr/segment register/, 'MOV FS,AX' ],
+    [ '8CE0',   qr/segment register/, 'MOV AX,FS' ],
+    [ '8EC8',   qr/MOV CS/,          'MOV CS,AX' ],
+    [ '8E0E3412', qr/MOV CS/,        'MOV CS,[1234h]' ],
+    [ 'D40C',   qr/base other than 10/, 'AAM 12' ],
+    [ 'D510',   qr/base other than 10/, 'AAD 16' ],
+    [ 'F340',   qr/repeat prefix/,   'REP INC AX' ],
+    [ 'F22E8B07', qr/repeat prefix/, 'REPNE CS: MOV AX,[BX]' ],
     [ '2E66',   qr/186 or later/,    'after a prefix' ],
   );
   for my $c (@cases) {
     my $i = d($c->[0]);
     like $i->{bad} // '', $c->[1], $c->[2];
+  }
+  for my $ok ([ '8ED8', 'MOV DS,AX' ], [ '8ED0', 'MOV SS,AX' ], [ '8CC8', 'MOV AX,CS' ],
+              [ 'D40A', 'AAM' ], [ 'D50A', 'AAD' ], [ 'F3A4', 'REP MOVSB' ],
+              [ 'F32EA5', 'REP CS: MOVSW' ], [ 'F2AE', 'REPNE SCASB' ], [ 'F0FE07', 'LOCK INC BYTE [BX]' ]) {
+    is d($ok->[0])->{bad}, undef, "$ok->[1] is 8086";
   }
 };
 

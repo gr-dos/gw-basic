@@ -44,10 +44,17 @@ the segment wraps at 64 KB, as on the 8086;
 why an 8086 has no such instruction, if it has none: an opcode the 186 or
 later added (C<60h>-C<6Fh>, C<C0h>, C<C1h>, C<C8h>, C<C9h>, the C<0Fh>
 escape), one the 8086 runs only by accident of its decoding (C<POP CS>,
-C<SALC>, C<82h>, C<F1h>, and the undefined forms of C<8Fh>, C<C6h>,
-C<C7h>, C<D0h>-C<D3h>, C<F6h>, C<F7h>, C<FEh>, C<FFh>), an 8087
-instruction (C<D8h>-C<DFh>), or an instruction that runs past the end of
-C<$bytes>.
+C<MOV CS> (C<8Eh /1>), C<SALC>, C<82h>, C<F1h>, and the undefined forms
+of C<8Fh>, C<C6h>, C<C7h>, C<D0h>-C<D3h>, C<F6h>, C<F7h>, C<FEh>, C<FFh>),
+a form Intel does not document (a segment register above 3 in C<8Ch> or
+C<8Eh>; C<LEA>, C<LES>, C<LDS> or a far C<CALL> or C<JMP> through a
+register; C<AAM> or C<AAD> with a base other than 10; a repeat prefix on
+an instruction that is not a string one), an 8087 instruction
+(C<D8h>-C<DFh>), or an instruction that runs past the end of C<$bytes>.
+
+The table was reviewed opcode by opcode, and each ModRM group form by
+form, against the 8086 instruction set as Intel documents it; its lengths
+agree with objdump's over all of GW-BASIC's code.
 
 =back
 
@@ -107,6 +114,8 @@ $OPS{0xFE} = 'm grp4';
 $OPS{0xFF} = 'm grp5';
 
 my %PREFIX = map { $_ => 1 } 0x26, 0x2E, 0x36, 0x3E, 0xF0, 0xF2, 0xF3;
+# The string instructions, the only ones a repeat prefix (F2h, F3h) is for.
+my %STRING = map { $_ => 1 } 0xA4 .. 0xA7, 0xAA .. 0xAF;
 
 my %WHY = (
   0x0F => 'POP CS, which only the 8086 has (0Fh begins two-byte opcodes from the 286)',
@@ -124,16 +133,19 @@ sub decode ($bytes, $pos, $base = 0) {
   my $end = length $bytes;
   my $fail = sub ($why) { return { len => $pos - $start + 1, flow => 'end', bad => $why } };
 
-  my $op;
+  my($op, $rep);
   while(1) {
     return { len => $pos - $start || 1, flow => 'end', bad => 'runs past the end' } if $pos >= $end;
     $op = ord substr $bytes, $pos, 1;
     last unless $PREFIX{$op};
+    $rep = $op if $op == 0xF2 || $op == 0xF3;
     $pos++;
   }
   my $at = sprintf '%02Xh', $op;
   return $fail->("$at: $WHY{$op}") if $WHY{$op};
   my $spec = $OPS{$op} // return $fail->("$at: not an 8086 opcode");
+  return $fail->(sprintf '%02Xh %s: a repeat prefix on an instruction that is not a string one', $rep, $at)
+    if defined $rep && !$STRING{$op};
   $pos++;
 
   my %has = map { $_ => 1 } split ' ', $spec;
@@ -151,6 +163,7 @@ sub decode ($bytes, $pos, $base = 0) {
     return $fail->("$form: needs a memory operand") if $mod == 3 && ($op == 0x8D || $op == 0xC4 || $op == 0xC5
       || ($has{grp5} && ($reg == 3 || $reg == 5)));
     return $fail->("$form: no segment register $reg") if ($op == 0x8C || $op == 0x8E) && $reg > 3;
+    return $fail->("$form: MOV CS, which only the 8086 runs (the 186 rejects it)") if $op == 0x8E && $reg == 1;
     if($has{grp3} && $reg == 0) { $pos += $has{b} ? 1 : 2 }
     elsif(!$has{grp3}) { $pos += 1 if $has{b}; $pos += 2 if $has{w} }
     if($has{grp5}) {
@@ -162,6 +175,12 @@ sub decode ($bytes, $pos, $base = 0) {
     $pos += 1 if $has{b};
     $pos += 2 if $has{w};
     $pos += 4 if $has{p};
+    # Intel documents AAM and AAD only as D4h 0Ah and D5h 0Ah; the NEC V20
+    # ignores the byte and always uses 10.
+    if(($op == 0xD4 || $op == 0xD5) && $pos <= $end && ord(substr $bytes, $pos - 1, 1) != 0x0A) {
+      return { len => $pos - $start, flow => 'end',
+        bad => sprintf '%s %02Xh: AAM or AAD with a base other than 10', $at, ord substr $bytes, $pos - 1, 1 };
+    }
   }
 
   my $target;
