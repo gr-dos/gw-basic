@@ -41,12 +41,20 @@
 530 CLOSE: SYSTEM
 700 ' Put K$'s keys in the BIOS's buffer: 1-9 and 0 are F1-F10, E is End,
 705 ' C is a CR
-710 DEF SEG=&H40: T=PEEK(&H1C): FOR I=1 TO LEN(K$): K=ASC(MID$(K$,I,1)): A=0: S=&H3A+K-48
-720 IF K=48 THEN S=&H44
-730 IF K=69 THEN S=&H4F
-740 IF K=67 THEN A=13: S=&H1C
-750 POKE T,A: POKE T+1,S: T=T+2: IF T>=PEEK(&H82) THEN T=PEEK(&H80)
-760 NEXT: POKE &H1C,T: DEF SEG: RETURN
+706 ' The buffer is where 0040:0080 and 0082 say, if they make sense (an AT
+707 ' BIOS or later); else 001E to 003D, as the PC and XT BIOS have it. No
+708 ' room, or a head or tail outside it: the test says so, and stops
+710 DEF SEG=&H40: S=PEEK(&H80)+256*PEEK(&H81): E=PEEK(&H82)+256*PEEK(&H83)
+715 IF S<&H1E OR E>&H3FE OR E<S+4 OR ((S OR E) AND 1)=1 THEN S=&H1E: E=&H3E
+720 H=PEEK(&H1A)+256*PEEK(&H1B): T=PEEK(&H1C)+256*PEEK(&H1D): R$=""
+725 IF H<S OR H>=E OR T<S OR T>=E THEN R$="HEAD OR TAIL OUTSIDE THE BUFFER" ELSE IF (E-S)/2-1-((T-H+E-S) MOD (E-S))/2<LEN(K$) THEN R$="NO ROOM FOR"+STR$(LEN(K$))+" KEYS"
+730 IF R$<>"" THEN DEF SEG: OPEN "A",#1,"RESULT.TXT": PRINT #1,R$: CLOSE: SYSTEM
+735 FOR I=1 TO LEN(K$): K=ASC(MID$(K$,I,1)): A=0: C=&H3A+K-48
+740 IF K=48 THEN C=&H44
+745 IF K=69 THEN C=&H4F
+750 IF K=67 THEN A=13: C=&H1C
+755 POKE T,A: POKE T+1,C: T=T+2: IF T>=E THEN T=S
+760 NEXT: POKE &H1C,T AND 255: POKE &H1D,T\256: DEF SEG: RETURN
 800 ' Write rows R1 to R2 of the screen, without trailing blanks
 810 OPEN "A",#1,"RESULT.TXT": FOR R=R1 TO R2: T$="": FOR C=1 TO 40: K=SCREEN(R,C): IF K=255 THEN K=126
 820 T$=T$+CHR$(K): NEXT
