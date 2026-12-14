@@ -3,7 +3,7 @@ use warnings;
 use Test::More;
 use FindBin;
 use lib "$FindBin::Bin/../scripts/lib";
-use Harness qw( run_bat results run_id watch );
+use Harness qw( dos_program run_bat results run_id watch );
 
 # scripts/lib/Harness.pm: RUN.BAT, reading its markers back from COM1,
 # and watching a run, against a stand-in VM and clock.
@@ -14,6 +14,18 @@ sub log_of (@lines) { join '', map { "$_\r\n" } @lines }
 subtest 'run id' => sub {
   like run_id(), qr/\AGWB-[0-9A-F]{8}\z/, 'GWB- and 8 hex digits';
   isnt run_id(), run_id(), 'a new one each run';
+};
+
+subtest 'a program as DOS holds it' => sub {
+  is dos_program("10 PRINT 1\n20 END\n"), "10 PRINT 1\r\n20 END\r\n", 'text: LF made CR LF';
+  is dos_program("10 PRINT 1\r\n20 END\r\n"), "10 PRINT 1\r\n20 END\r\n", 'text: CR LF kept';
+  is dos_program("10 PRINT 1"), "10 PRINT 1", 'text: no line end added';
+  # Tokenised and protected programs, whose bytes include 0Ah and 0Dh.
+  my $tok = "\xFF\x0A\x0D\x0A\x00\x91\x20\x0F\x0A\x00\x00\x00";
+  is dos_program($tok), $tok, 'tokenised (FF): byte for byte';
+  my $pro = "\xFE\x0D\x0A\x0A\x5E\x0A\x0D\x00";
+  is dos_program($pro), $pro, 'protected (FE): byte for byte';
+  is dos_program(''), '', 'empty';
 };
 
 subtest 'RUN.BAT' => sub {
