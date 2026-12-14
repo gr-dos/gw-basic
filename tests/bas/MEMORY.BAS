@@ -2,7 +2,7 @@
 20 ' DEF USR and USR, BSAVE, BLOAD, FRE, INP, OUT, WAIT and CLEAR. Arrays
 30 ' move when a new simple variable is made, so every one is made first
 40 OPEN "O",#1,"RESULT.TXT": ON ERROR GOTO 900: KEY OFF
-50 P=0: Q=0: I=0: X=0: Y=0: A%=0: B$="": S$="": H$="": DIM C%(20),D%(20),E%(2),F%(9)
+50 P=0: Q=0: I=0: X=0: Y=0: M=0: A%=0: B$="": S$="": H$="": DIM C%(20),D%(20),E%(2),F%(9)
 100 ' DEF SEG then POKE and PEEK, in the screen's memory, read back with
 110 ' SCREEN(); DEF SEG alone is BASIC's own segment again
 120 CLS: DEF SEG=&HB800: POKE 0,ASC("Z"): POKE 2,ASC("Y"): X=PEEK(0): DEF SEG: PRINT #1,CHR$(SCREEN(1,1));CHR$(SCREEN(1,2));X
@@ -31,9 +31,11 @@
 500 ' FRE(0) falls by at least the 404 bytes of 101 singles when they are
 510 ' made, and by no more than a few more for the array's header
 520 X=FRE(0): DIM Z(100): Y=FRE(0): PRINT #1,"FRE";X-Y>=404 AND X-Y<=420;FRE("")>0
-600 ' OUT, INP and WAIT on the CMOS RAM: select byte 40h, write it, read
-610 ' it back; WAIT returns at once when a bit it waits for is set
-620 OUT &H70,&H40: OUT &H71,&H5A: X=INP(&H71): WAIT &H71,&H40: PRINT #1,"PORTS";X
+600 ' OUT, INP and WAIT on the 8259's interrupt mask, port 21h, as every PC
+610 ' has it: mask the timer (bit 0) for a moment, read it back, WAIT for
+615 ' the bit (at once), and put the mask back as it was. A tick meanwhile
+617 ' is latched by the 8259, and comes when the mask is back
+620 M=INP(&H21): OUT &H21,M OR 1: X=INP(&H21): WAIT &H21,1: OUT &H21,M: PRINT #1,"PORTS";(X AND 1)=1;INP(&H21)=M
 700 ' CLEAR sets variables to 0 or "" and closes every file
 710 A%=5: CLEAR: OPEN "A",#1,"RESULT.TXT": PRINT #1,"CLEAR";A%
 800 CLOSE: SYSTEM
