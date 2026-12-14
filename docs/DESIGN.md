@@ -238,6 +238,10 @@ One behaviour in the corpus differs from later GW-BASIC, and it is this source's
 
   The gate found 17 stores in our OEM layer that the assembler had padded with `NOP` (a byte variable defined further down); they now say `BYTE PTR`.
 
+**M1d status:** gate met. All 63 routines in `docs/symbols.md` are defined; the device ones are stubs, listed with what they answer in `docs/oem-interface.md` ("This build"): `SOUND`, `BEEP` and `PLAY` are silent but check their arguments, printers are Device Unavailable, and COM ports Device Timeout. Real sound, printer and serial output are not done.
+
+**M3 status:** the corpus is written; the gate waits on CI. `make test` runs everything that needs QEMU, and CI runs it. `tests/bas/` has a test for each group of `docs/features.md`, and `make check` checks that each test the matrix names exists and uses the words of its row (`scripts/check-features`). Each expected line was worked out by hand, from the documented behaviour or upstream's source, before the test was run. Where a run disagreed, the source decided which was wrong, and the test or its expectation was fixed. Nothing was copied from a run. Statements that end at `Ok` (`LIST`, `AUTO`, `EDIT`, `CONT`, `NEW`, ...) are tested by DIRECT, which types for itself: it puts soft keys in the BIOS's keyboard buffer and stops, so the host types nothing. A program that loads another (`CHAIN`, `RUN`, `LOAD`) gets it as a fixture named `*.BAS`, given CR LF line ends like the test itself. No GR-DOS kernel defect has turned up. `TIME$` can read back a hundredth early, but MS-DOS's own clock driver does that too (it truncates both ways), so the test allows for it.
+
 ## Decisions
 
 These were open questions, settled in review of [#2](https://github.com/gr-dos/gw-basic/pull/2):
@@ -252,4 +256,4 @@ These were open questions, settled in review of [#2](https://github.com/gr-dos/g
 - [x] ~~Do the `$` token and `DER` error symbols come from macros?~~ Yes, along with the RAM variables (M0, `docs/symbols.md`).
 - [x] ~~Where does the MASM 5.10 reference toolchain come from?~~ GR-DOS's vendored MS-DOS 4.00 tree (`v4.0/src/TOOLS`, MIT), fetched by `scripts/fetch-grdos` at the pinned commit and run under DOSBox-X as GR-DOS's `reference-build` does (M1a).
 - [ ] How should `RUN.BAT` start in tests: a test-only floppy copy, or booting the full distribution's HD image (see Disk layout)?
-- [ ] Which GR-DOS kernel gaps will GW-BASIC hit? M3 will show us; see Defect triage.
+- [ ] Which GR-DOS kernel gaps will GW-BASIC hit? M3 will show us; see Defect triage. The corpus has found none so far.

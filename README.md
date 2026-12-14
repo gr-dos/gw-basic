@@ -5,9 +5,9 @@ for 8086/8088 DOS and packaged for the full GR-DOS distribution
 ([gr-dos/gr-dos](https://github.com/gr-dos/gr-dos)). Tracked in
 [#1](https://github.com/gr-dos/gw-basic/issues/1).
 
-**Status:** milestone M2. `make` builds a `GWBASIC.EXE` that starts under
-GR-DOS, shows `Ok`, runs `PRINT 2+2`, runs programs from disk that read and
-write files, and draws in the CGA's graphics modes. The build is
+**Status:** milestone M3. `make` builds a `GWBASIC.EXE` that runs under
+GR-DOS. It is checked there against a corpus that covers each statement
+and function of the [feature matrix](docs/features.md). The build is
 reproducible, byte-identical to what Microsoft's MASM 5.10 and LINK 3.65
 make, and checked to run only 8086 instructions. Its machine-specific OEM
 layer ([63 routines](docs/symbols.md), in `src/oem/`) has an 80×25 text
@@ -18,6 +18,7 @@ serial ports and printers are stubs so far.
 - [docs/provenance.md](docs/provenance.md): where the source and tools come from, and what was changed to assemble it
 - [docs/symbols.md](docs/symbols.md): the routines the OEM layer must supply
 - [docs/oem-interface.md](docs/oem-interface.md): what each of those routines must do
+- [docs/features.md](docs/features.md): each statement and function, in, stubbed or out, and the test that covers it
 - [docs/8086-allowlist.txt](docs/8086-allowlist.txt): the places where the 8086 check runs bytes written as data, and why each is right
 
 ## Building
@@ -31,6 +32,7 @@ make or the shell treat specially: make cannot handle them.
 make          # prepare build/src, assemble all 34 modules and src/oem,
               # write docs/symbols.md, link build/GWBASIC.EXE
 make check    # unit tests (make unit, t/) pass; upstream/ is unmodified;
+              # each test docs/features.md names exists and uses its words;
               # build/src matches t/golden/;
               # docs/symbols.md is current and agrees with a trial link;
               # two clean builds are identical; GWBASIC.EXE is the one
