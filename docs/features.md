@@ -69,13 +69,13 @@ come from running this build (error numbers as `ERR` gives them).
 | `LINE` | in | GLINE | |
 | `LINE INPUT` | in | KEYBOARD | |
 | `LINE INPUT #` | in | FILEIO | |
-| `LIST` | in | DIRECT *typed* | also from a program, read back with `SCREEN()` (PROGFILE) |
+| `LIST` | in | DIRECT *typed* | to the screen or `LIST range,"file"`; it always returns to `Ok`, from a program too |
 | `LLIST` | stub | DEVICES | Device Unavailable (68) |
-| `LOAD` | in | PROGFILE | |
+| `LOAD` | in | PROGFILE, DIRECT *typed* | `,R` runs it with the files left open; without, it returns to `Ok` |
 | `LOCATE` | in | TEXTSCR | |
 | `LPRINT`, `LPRINT USING` | stub | DEVICES | Device Unavailable (68) |
 | `LSET`, `RSET` | in | RANDFILE | |
-| `MERGE` | in | PROGFILE | |
+| `MERGE` | in | DIRECT *typed* | returns to `Ok`; `CHAIN MERGE` is in PROGFILE |
 | `MID$ =` | in | STRFN | |
 | `MOTOR` | out | DEVICES | no cassette: Device Unavailable (68) |
 | `NAME` | in | FILEIO | |
@@ -103,8 +103,8 @@ come from running this build (error numbers as `ERR` gives them).
 | `RENUM` | in | DIRECT *typed* | |
 | `RESET` | in | DISKOPS | |
 | `RESTORE` | in | DATAREAD | |
-| `RUN` | in | PROGFILE | `RUN`, `RUN line`, `RUN "file"` |
-| `SAVE` | in | PROGFILE | tokenised, `,A` and `,P` |
+| `RUN` | in | PROGFILE | `RUN line` and `RUN "file",R`; without `,R` each closes the files and turns trapping off |
+| `SAVE` | in | PROGFILE, DIRECT *typed* | tokenised and `,P` in a program; `,A` is `LIST` to a file, so it returns to `Ok` |
 | `SCREEN` | in | GCOLOR, TEXTSCR | |
 | `SOUND` | stub | DEVICES | accepted, silent |
 | `STOP` | in | DIRECT *typed* | |
