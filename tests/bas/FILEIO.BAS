@@ -28,4 +28,23 @@
 260 GOTO 280
 270 PRINT #1,"KILLED, ERROR";ERR:RESUME 280
 280 CLOSE
-290 SYSTEM
+300 ' OPEN's other form, FOR OUTPUT, APPEND and INPUT; INPUT$ reads that
+310 ' many characters, the CR LF too; EOF is -1 after the last
+320 OPEN "A",#1,"RESULT.TXT": ON ERROR GOTO 500
+330 OPEN "DATA.TXT" FOR OUTPUT AS #2: PRINT #2,"ONE": CLOSE #2
+340 OPEN "DATA.TXT" FOR APPEND AS #2: PRINT #2,"TWO";: CLOSE #2
+350 OPEN "DATA.TXT" FOR INPUT AS #2
+360 A$=INPUT$(5,#2): PRINT #1,LEN(A$);LEFT$(A$,3);ASC(MID$(A$,4,1));ASC(MID$(A$,5,1))
+370 N=0: WHILE NOT EOF(2): A$=INPUT$(1,#2): N=N+1: WEND: PRINT #1,"LEFT";N
+380 ' Reading past the end: Input past end (62); a second OPEN of an open
+390 ' file number: File already open (55); writing to a file open for
+400 ' input: Bad file mode (54); so is a number not open, which upstream
+405 ' maps to it (ERRFNO, GWDATA.ASM); #0 is a Bad file number (52)
+410 INPUT #2,A$
+420 OPEN "DATA.TXT" FOR INPUT AS #2
+430 PRINT #3,"X"
+440 PRINT #2,"X"
+445 PRINT #0,"X"
+450 CLOSE: KILL "DATA.TXT"
+460 SYSTEM
+500 PRINT #1,"ERROR";ERR;"IN";ERL: RESUME NEXT
