@@ -196,6 +196,8 @@ for my $line (split /\n/, slurp($matrix)) {
   my @tests = split /\s*,\s*/, $c[$test];
   push @bad, "$where: no test" unless @tests;
   my @forms = forms($c[0]);
+  push @bad, "$where: no `form` in the first column, nor *a description*"
+    unless @forms || $c[0] =~ /\A\*[^*`]+\*\z/;
   $listed{form}{$_}++ for @forms;
   $listed{word}{$_}++ for map { /([A-Z][A-Z0-9]*\$?)/g } @forms;
   push @rows, { where => $where, tests => \@tests, forms => \@forms };

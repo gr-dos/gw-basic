@@ -69,8 +69,12 @@ subtest 'the rows' => sub {
     "| `END` | maybe | ALL | |\n",
     "| `END` | in | NONE | |\n",
     "| `END` | in | every test | |\n",
-    "| `END` | in | | |\n"));
+    "| `END` | in | | |\n",
+    "| END | in | ALL | |\n",
+    "| *Disk files* | in | ALL | |\n"));
   is $rc, 1, 'fails';
+  like $out, qr/:21: no `form` in the first column, nor \*a description\*/, 'a row with no form';
+  unlike $out, qr/:22:/, 'a description needs none';
   like $out, qr/:17: status 'maybe' is not in, stub or out/, 'a status';
   like $out, qr{:18: no test \S+/bas/NONE\.BAS}, 'a test that is not there';
   like $out, qr/:19: 'every test' is not a test name/, 'not a name';

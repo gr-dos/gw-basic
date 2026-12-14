@@ -19,6 +19,11 @@ The tests are in `tests/bas/` (`NAME.BAS`), run by `make run-tests`;
 soft keys in the BIOS's keyboard buffer before it stops. Values in the stub column
 come from running this build (error numbers as `ERR` gives them).
 
+`make check-features` checks that each form in a row's first column
+(in backticks) is used by that row's tests, outside comments, `DATA`
+and strings. A row whose first column is in italics, as *Disk files*,
+describes rather than names a form, and its tests show it.
+
 ## Statements
 
 | Statement | Status | Test | Notes |
@@ -161,7 +166,7 @@ come from running this build (error numbers as `ERR` gives them).
 
 | Device | Status | Test | Notes |
 | --- | --- | --- | --- |
-| Disk files | in | FILEIO, RANDFILE, DISKOPS | through FCBs: `d:NAME.EXT`, no paths |
+| *Disk files* | in | FILEIO, RANDFILE, DISKOPS | through FCBs: `d:NAME.EXT`, no paths |
 | `KYBD:` | in | KEYBOARD | |
 | `CONS:` | in | TEXTSCR | the screen, raw |
 | `SCRN:` | in | TEXTSCR | |
