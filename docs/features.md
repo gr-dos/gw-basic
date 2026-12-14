@@ -85,7 +85,7 @@ come from running this build (error numbers as `ERR` gives them).
 | `ON` … `GOTO`/`GOSUB` | in | CONTROL | |
 | `ON PEN`, `PEN ON`/`OFF`/`STOP` | stub | DEVICES | accepted; never trapped |
 | `ON STRIG`, `STRIG ON`/`OFF`/`STOP` | stub | DEVICES | accepted; never trapped |
-| `OPEN` | in | FILEIO, RANDFILE | both syntaxes |
+| `OPEN` | in | FILEIO, RANDFILE | `OPEN "O",#1,"F"` and `OPEN "F" FOR OUTPUT AS #1`; random access is `OPEN "F" AS #1 LEN=n`, without `FOR`: `FOR RANDOM` is a syntax error |
 | `OPTION BASE` | in | ARRAYS | |
 | `OUT` | in | MEMORY | |
 | `PAINT` | in | GPAINT | |
