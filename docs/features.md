@@ -47,7 +47,7 @@ come from running this build (error numbers as `ERR` gives them).
 | `DIM` | in | ARRAYS | |
 | `DRAW` | in | GDRAW | |
 | `EDIT` | in | DIRECT *typed* | |
-| `END` | in | CONTROL | |
+| `END` | in | DIRECT *typed* | returns to `Ok`, so a test that ends with it is typed |
 | `ERASE` | in | ARRAYS | |
 | `ERROR` | in | ERRORS | |
 | `FIELD` | in | RANDFILE | |
