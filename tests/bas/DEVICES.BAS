@@ -12,11 +12,13 @@
 130 LPRINT USING "##";1
 140 LLIST
 150 OPEN "LPT1:" FOR OUTPUT AS #2: PRINT #2,"X": CLOSE #2
+160 OPEN "LPT3:" FOR OUTPUT AS #2: PRINT #2,"X": CLOSE #2
 170 ' LCOPY: Illegal function call (5)
 180 LCOPY
 200 ' COM: OPEN is Device Timeout (24); trapping is accepted and never
 210 ' fires
 220 OPEN "COM1:" AS #2
+225 OPEN "COM2:" AS #2
 230 ON COM(1) GOSUB 1000: COM(1) ON: COM(1) STOP: COM(1) OFF: PRINT #1,"COM TRAPS OK"
 300 ' Pen: PEN(0) is 0, never used; trapping accepted. Joystick: STICK
 310 ' is Illegal function call (5), STRIG 0, never pressed

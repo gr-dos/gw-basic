@@ -163,6 +163,7 @@ come from running this build (error numbers as `ERR` gives them).
 | --- | --- | --- | --- |
 | Disk files | in | FILEIO, RANDFILE, DISKOPS | through FCBs: `d:NAME.EXT`, no paths |
 | `KYBD:` | in | KEYBOARD | |
+| `CONS:` | in | TEXTSCR | the screen, raw |
 | `SCRN:` | in | TEXTSCR | |
 | `LPT1:` to `LPT3:` | stub | DEVICES | output: Device Unavailable (68) |
 | `COM1:`, `COM2:` | stub | DEVICES | `OPEN`: Device Timeout (24) |

@@ -15,8 +15,9 @@
 300 ' WIDTH takes only the mode's width, 80 in SCREEN 0 (docs/oem-
 310 ' interface.md): 40 is Illegal function call (5)
 320 WIDTH 80: WIDTH 40
-330 ' SCRN: is the screen as a file
+330 ' SCRN: is the screen as a file; CONS: too, raw (GIOTBL.ASM)
 340 CLS: OPEN "SCRN:" FOR OUTPUT AS #2: PRINT #2,"VIA SCRN";: CLOSE #2: R=1: N=9: GOSUB 710
+345 CLS: OPEN "CONS:" FOR OUTPUT AS #2: PRINT #2,"VIA CONS";: CLOSE #2: R=1: N=9: GOSUB 710
 350 ' SCREEN 0 is the text mode, already set; 3 is no mode here (5)
 360 SCREEN 0: SCREEN 0,0,0: PRINT #1,"SCREEN 0 OK"
 370 SCREEN 3
