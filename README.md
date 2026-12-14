@@ -32,7 +32,8 @@ make or the shell treat specially: make cannot handle them.
 make          # prepare build/src, assemble all 34 modules and src/oem,
               # write docs/symbols.md, link build/GWBASIC.EXE
 make check    # unit tests (make unit, t/) pass; upstream/ is unmodified;
-              # each test docs/features.md names exists and uses its words;
+              # docs/features.md has every word and device upstream knows,
+              # and each test it names exists and uses its row's forms;
               # build/src matches t/golden/;
               # docs/symbols.md is current and agrees with a trial link;
               # two clean builds are identical; GWBASIC.EXE is the one

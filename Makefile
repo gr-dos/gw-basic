@@ -19,13 +19,14 @@
 #   make unit            run the tests in t/
 #   make check           run the tests in t/; check upstream/, that each test
 #                        docs/features.md names exists and uses its row's
-#                        words (check-features), that the prepared tree
-#                        matches t/golden/, that docs/symbols.md is
-#                        current and agrees with a trial link, that two clean
-#                        builds are identical (check-determinism), that
-#                        GWBASIC.EXE is byte-identical to the MASM/LINK one
-#                        (check-identity), and that it runs only 8086
-#                        instructions (check-8086)
+#                        forms in its code, and that the matrix has every
+#                        word and device upstream knows (check-features),
+#                        that the prepared tree matches t/golden/, that
+#                        docs/symbols.md is current and agrees with a trial
+#                        link, that two clean builds are identical
+#                        (check-determinism), that GWBASIC.EXE is
+#                        byte-identical to the MASM/LINK one (check-identity),
+#                        and that it runs only 8086 instructions (check-8086)
 #   make golden          rewrite t/golden/ after a deliberate change to prepare-tree
 #
 # Local only, never in CI (needs dosbox-x; see scripts/reference-build):
@@ -172,7 +173,7 @@ check-upstream:
 	scripts/check-upstream
 
 check-features:
-	scripts/check-features docs/features.md tests/bas
+	scripts/check-features docs/features.md tests/bas upstream
 
 # The prepared tree must match t/golden/: PREPARE.LOG lists every rewrite and
 # SHA256SUMS covers every prepared file, so a change to the transformation
