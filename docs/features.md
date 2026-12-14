@@ -14,15 +14,16 @@ in the test named; M5 turns this into the user's dialect notes.
   dispatches but cannot be typed, or one it answers with an error.
 
 The tests are in `tests/bas/` (`NAME.BAS`), run by `make run-tests`;
-`G*` tests draw and compare screens. *typed* marks a direct-mode command
-tested by typing into a session (`NAME.KEY`). Values in the stub column
+`G*` tests draw and compare screens. DIRECT tests the commands typed at
+`Ok`: nobody types while the tests pass, so it types for itself, putting
+soft keys in the BIOS's keyboard buffer before it stops. Values in the stub column
 come from running this build (error numbers as `ERR` gives them).
 
 ## Statements
 
 | Statement | Status | Test | Notes |
 | --- | --- | --- | --- |
-| `AUTO` | in | DIRECT *typed* | direct mode |
+| `AUTO` | in | DIRECT | `*` for a line that exists; ends before 65530 |
 | `BEEP` | stub | DEVICES | accepted, silent |
 | `BLOAD` | in | MEMORY | |
 | `BSAVE` | in | MEMORY | |
@@ -36,18 +37,18 @@ come from running this build (error numbers as `ERR` gives them).
 | `COLOR` | in | TEXTSCR, GCOLOR | |
 | `COM(n) ON`/`OFF`/`STOP` | stub | DEVICES | accepted; never trapped |
 | `COMMON` | in | PROGFILE | |
-| `CONT` | in | DIRECT *typed* | |
+| `CONT` | in | DIRECT | |
 | `DATA` | in | DATAREAD | |
 | `DATE$ =` | in | CLOCK | sets DOS's date |
 | `DEF FN` | in | DEFS | |
 | `DEF SEG` | in | MEMORY | |
 | `DEF USR` | in | MEMORY | |
 | `DEFINT` `DEFSNG` `DEFDBL` `DEFSTR` | in | DEFS | |
-| `DELETE` | in | DIRECT *typed* | |
+| `DELETE` | in | DIRECT | |
 | `DIM` | in | ARRAYS | |
 | `DRAW` | in | GDRAW | |
-| `EDIT` | in | DIRECT *typed* | |
-| `END` | in | DIRECT *typed* | returns to `Ok`, so a test that ends with it is typed |
+| `EDIT` | in | DIRECT | |
+| `END` | in | DIRECT | returns to `Ok` (no `Break in`); `CONT` goes on after it |
 | `ERASE` | in | ARRAYS | |
 | `ERROR` | in | ERRORS | |
 | `FIELD` | in | RANDFILE | |
@@ -69,17 +70,17 @@ come from running this build (error numbers as `ERR` gives them).
 | `LINE` | in | GLINE | |
 | `LINE INPUT` | in | KEYBOARD | |
 | `LINE INPUT #` | in | FILEIO | |
-| `LIST` | in | DIRECT *typed* | to the screen or `LIST range,"file"`; it always returns to `Ok`, from a program too |
+| `LIST` | in | DIRECT | to the screen or `LIST range,"file"`; it always returns to `Ok`, from a program too |
 | `LLIST` | stub | DEVICES | Device Unavailable (68) |
-| `LOAD` | in | PROGFILE, DIRECT *typed* | `,R` runs it with the files left open; without, it returns to `Ok` |
+| `LOAD` | in | PROGFILE, DIRECT | `,R` runs it with the files left open; without, it returns to `Ok` |
 | `LOCATE` | in | TEXTSCR | |
 | `LPRINT`, `LPRINT USING` | stub | DEVICES | Device Unavailable (68) |
 | `LSET`, `RSET` | in | RANDFILE | |
-| `MERGE` | in | DIRECT *typed* | returns to `Ok`; `CHAIN MERGE` is in PROGFILE |
+| `MERGE` | in | DIRECT | returns to `Ok`; `CHAIN MERGE` is in PROGFILE |
 | `MID$ =` | in | STRFN | |
 | `MOTOR` | out | DEVICES | no cassette: Device Unavailable (68) |
 | `NAME` | in | FILEIO | |
-| `NEW` | in | DIRECT *typed* | |
+| `NEW` | in | DIRECT | |
 | `ON COM` | stub | DEVICES | accepted; never trapped |
 | `ON ERROR GOTO`, `RESUME` | in | ERRORS | |
 | `ON` … `GOTO`/`GOSUB` | in | CONTROL | |
@@ -100,14 +101,14 @@ come from running this build (error numbers as `ERR` gives them).
 | `RANDOMIZE` | in | NUMFN | with a seed; without one it asks at the keyboard |
 | `READ` | in | DATAREAD | |
 | `REM`, `'` | in | CONTROL | |
-| `RENUM` | in | DIRECT *typed* | |
+| `RENUM` | in | DIRECT | |
 | `RESET` | in | DISKOPS | |
 | `RESTORE` | in | DATAREAD | |
 | `RUN` | in | PROGFILE | `RUN line` and `RUN "file",R`; without `,R` each closes the files and turns trapping off |
-| `SAVE` | in | PROGFILE, DIRECT *typed* | tokenised and `,P` in a program; `,A` is `LIST` to a file, so it returns to `Ok` |
+| `SAVE` | in | PROGFILE, DIRECT | tokenised and `,P` in a program; `,A` is `LIST` to a file, so it returns to `Ok` |
 | `SCREEN` | in | GCOLOR, TEXTSCR | |
 | `SOUND` | stub | DEVICES | accepted, silent |
-| `STOP` | in | DIRECT *typed* | |
+| `STOP` | in | DIRECT | then a typed statement and `CONT` |
 | `SWAP` | in | ARRAYS | |
 | `SYSTEM` | in | every test | |
 | `TIME$ =` | in | CLOCK | sets DOS's time |
