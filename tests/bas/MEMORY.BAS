@@ -33,9 +33,11 @@
 520 X=FRE(0): DIM Z(100): Y=FRE(0): PRINT #1,"FRE";X-Y>=404 AND X-Y<=420;FRE("")>0
 600 ' OUT, INP and WAIT on the 8259's interrupt mask, port 21h, as every PC
 610 ' has it: mask the timer (bit 0) for a moment, read it back, WAIT for
-615 ' the bit (at once), and put the mask back as it was. A tick meanwhile
-617 ' is latched by the 8259, and comes when the mask is back
-620 M=INP(&H21): OUT &H21,M OR 1: X=INP(&H21): WAIT &H21,1: OUT &H21,M: PRINT #1,"PORTS";(X AND 1)=1;INP(&H21)=M
+615 ' the bit (at once, and only if it was read back), and put the mask
+616 ' back as it was. A tick meanwhile is latched by the 8259, and comes
+617 ' when the mask is back
+620 M=INP(&H21): OUT &H21,M OR 1: X=INP(&H21): IF X AND 1 THEN WAIT &H21,1
+625 OUT &H21,M: PRINT #1,"PORTS";(X AND 1)=1;INP(&H21)=M
 700 ' CLEAR sets variables to 0 or "" and closes every file
 710 A%=5: CLEAR: OPEN "A",#1,"RESULT.TXT": PRINT #1,"CLEAR";A%
 800 CLOSE: SYSTEM
