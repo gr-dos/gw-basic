@@ -36,8 +36,15 @@ register, after which nothing is known to follow;
 
 =item C<target>
 
-for a direct near jump or call, where it goes in C<$bytes>: the offset in
-the segment wraps at 64 KB, as on the 8086;
+for a direct jump or call, where it goes in C<$bytes>. Near, the offset in
+the segment wraps at 64 KB, as on the 8086. Far (C<far> is true), the
+pointer's paragraph times 16 plus its offset, taking C<$bytes> to be an
+executable's load image, which a paragraph there is relative to;
+
+=item C<indirect>
+
+true for a call or jump through memory or a register (C<FFh> C</2> to
+C</5>), which has no C<target>;
 
 =item C<bad>
 
@@ -167,7 +174,7 @@ sub decode ($bytes, $pos, $base = 0) {
     if($has{grp3} && $reg == 0) { $pos += $has{b} ? 1 : 2 }
     elsif(!$has{grp3}) { $pos += 1 if $has{b}; $pos += 2 if $has{w} }
     if($has{grp5}) {
-      $spec = $reg == 2 || $reg == 3 ? 'call' : $reg == 4 || $reg == 5 ? 'end' : '';
+      $spec = $reg == 2 || $reg == 3 ? 'call indirect' : $reg == 4 || $reg == 5 ? 'end indirect' : '';
       %has = map { $_ => 1 } split ' ', $spec;
     }
   }
@@ -195,10 +202,17 @@ sub decode ($bytes, $pos, $base = 0) {
     $target = $base + (($pos - $base + unpack('v', substr $bytes, $pos - 2, 2)) & 0xFFFF);
   }
   return { len => $pos - $start, flow => 'end', bad => 'runs past the end' } if $pos > $end;
+  # A far pointer is an offset and a paragraph, which in an executable's
+  # image is relative to where it is loaded, as $bytes is.
+  if($has{p}) {
+    my($off, $seg) = unpack 'v2', substr $bytes, $pos - 4, 4;
+    $target = $seg * 16 + $off;
+  }
 
   my $flow = $has{cond} ? 'cond' : $has{call} ? 'call' : $has{end} ? 'end'
-           : $has{jump} ? ($has{p} ? 'end' : 'jump') : 'next';
-  return { len => $pos - $start, flow => $flow, target => $target };
+           : $has{jump} ? 'jump' : 'next';
+  return { len => $pos - $start, flow => $flow, target => $target, far => !!$has{p},
+           indirect => !!$has{indirect} };
 }
 
 1;

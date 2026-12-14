@@ -60,7 +60,12 @@ subtest 'flow and targets' => sub {
   is d('FF27')->{flow}, 'end', 'JMP [BX]';
   is d('FFD3')->{flow}, 'call', 'CALL BX';
   ok !defined d('FFD3')->{target}, 'with no target known';
-  is d('EA00000000')->{flow}, 'end', 'JMP far';
+  ok d($_)->{indirect}, "$_: indirect" for qw( FFE3 FF27 FFD3 FF1F FF2F );
+  ok !d($_)->{indirect}, "$_: not indirect" for qw( E8FDFF EB00 C3 FF07 );
+  $i = d('EA34120100');
+  is_deeply [ @$i{qw( len flow target far )} ], [ 5, 'jump', 0x1234 + 0x10, 1 ], 'JMP far 0001:1234';
+  $i = d('9A0500B00B');
+  is_deeply [ @$i{qw( len flow target far )} ], [ 5, 'call', 0xBB05, 1 ], 'CALL far 0BB0:0005';
   is d('40')->{flow}, 'next', 'INC AX';
   # Within a segment that starts at 10h, offsets wrap at 64 KB.
   $i = d(('90' x 16) . 'EBFE', 16, 16);

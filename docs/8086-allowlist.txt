@@ -24,20 +24,74 @@
 # code comes first). The source is the statements they come from, as the
 # check quotes them: the check matches the module, the line and the bytes.
 #
-#   macro NAME N  reason
+#   macro NAME N HASH  reason
 #
-# for a macro whose expansion runs N instructions after its first, and
+# for a macro whose expansion runs N instructions after its first; HASH is
+# the start of the SHA-256 of its definitions, so a change to one is
+# reviewed again;
 #
-#   inline NAME N  reason
+#   inline NAME N HEX  reason
 #
-# for a routine that returns past the N bytes after a call to it.
+# for a routine that returns past the N bytes after a call to it; HEX is
+# its bytes up to its return, so a change to it is reviewed again;
+#
+#   data MODULE.ASM  reason
+#
+# for a module with no code: no line numbers in its object, and no
+# instruction in its source; and
+#
+#   data MODULE.ASM:LINE  reason
+#
+# for the bytes after LINE (as for the first form), whose addresses the
+# program takes (by a fixup), where they are of data, not code. Every other
+# address of something in the code segment that the program takes is
+# decoded as code, as it may be the target of a jump or call through a
+# register or memory.
 
-inline SYNCHR 1  SYNCHK (OEM.H) is CALL SYNCHR and the token expected; SYNCHR (BIMISC.ASM) checks it and returns past it
+inline SYNCHR 1 5E8BFBFC2EA6568BDF750A8A073C3A7201C3  SYNCHK (OEM.H) is CALL SYNCHR and the token expected; SYNCHR (BIMISC.ASM) pops the return address into SI, compares the token at CS:[SI] with CMPSB, which steps SI past it, and pushes SI back
 
-macro CALLOS 1  MSDOSU: MOV AH,func; INT 21h
-macro DERMAK 1  BINTRP.H: MOV DL,error; DB 271O, which skips the next error's MOV DL as MOV CX,imm16
-macro DOSIO 1   GIO86.ASM, GWSTS.ASM: MOV AH,func; INT 21h
-macro POPR 1    OEM.H: POP CX; POP DX
+macro CALLOS 1 408eb76c20a16b5c  MSDOSU: MOV AH,func; INT 21h
+macro DERMAK 1 c8399b58388a959d  BINTRP.H: MOV DL,error; DB 271O, which skips the next error's MOV DL as MOV CX,imm16
+macro DOSIO 1 b09e33cd953e631f   GIO86.ASM, GWSTS.ASM: MOV AH,func; INT 21h
+macro POPR 1 049cac9342c32fb0    OEM.H: POP CX; POP DX
+
+# Modules with no code.
+data GIOTBL.ASM  device names, and the tables of each device's dispatch table, init and term routines
+data GWRAM.ASM   RAM variables, and the banner and messages
+
+# Data in the code segment whose address the program takes: tables, messages
+# and constants. Each was read in the source; none has code written as data.
+data ADVGRP.ASM:1084       PUT's options, DB LOW (OFFSET $token)
+data ADVGRP.ASM:1113+3-30  DRWTAB, DRAW's commands: DB letter, ADR routine; the routines after it are code
+data GIOCOM.ASM:<109       COM's dispatch table, DW routine
+data GIOCOM.ASM:187        CMERRT, COM's error numbers
+data GIOCON.ASM:<82        CONS's dispatch table, DW routine
+data GIODSK.ASM:<75        the disk's dispatch table, DW routine
+data GIOKYB.ASM:<104       KYBD's dispatch table, DW routine
+data GIOLPT.ASM:<54        LPT's dispatch table, DW routine
+data GIOLPT.ASM:277        LPERRT, LPT's error numbers
+data GIOSCN.ASM:<71        SCRN's dispatch table, DW routine
+data GWDATA.ASM:<204       ORG 5 to ORG 400O: room for the DOS control block
+data GWDATA.ASM:204        OPTAB, the operator and type tables, messages, and the template copied to DSEG at RAMLOW (whose INS86 352, a far jump, runs only in the copy)
+data GWDATA.ASM:666        the rest of the template copied to DSEG
+data GWMAIN.ASM:1074       "GO ", "TO", "UB": the words of GOTO and GOSUB
+data GWMAIN.ASM:1187       LINRES, the tokens followed by a line number
+data GWMAIN.ASM:2668       "?Redo from start"
+data GWMAIN.ASM:3284       "Undefined line "
+data GWMAIN.ASM:3410       "Random number seed (-32768 to 32767)"
+data GWSTS.ASM:553         PLYTAB, PLAY's commands: DB letter, DW routine
+data IBMRES.ASM:<741       the statement and function dispatch tables, the reserved words and their index by letter
+data ITSA86.ASM:<53        " Bytes free"
+data ITSA86.ASM:63         BVTAB, the variables BASIC's VARPTR table points at
+data MATH.ASM:296          FZ45, the format characters' routines, DW routine
+data MATH.ASM:518          the tables of constants for the number routines
+data MATH.ASM:2109         FN95, a table of DW routine
+data MATH.ASM:4597         HIDBL, 9999999999999999 as a double
+data OEMINI.ASM:23         OIHEAD, the banner's first line
+data OEMKYB.ASM:89         KEYTAB, the editing keys: scan code, control code
+data OEMSCN.ASM:397        OSPFUN, which control codes the screen acts on
+data SCNDRV.ASM:996        FUNTAB, the control keys' routines, DW routine
+data SCNDRV.ASM:1117       the editor's functions, DB LOW (OFFSET routine)
 
 ADVGRP.ASM:241 F7DB  PNTLP6: NEGHL ;MAKE NEW SKPCNT POSITIVE
 ADVGRP.ASM:469 B93580BAF304  MOVRI 200O,65O,4O,363O ;LOAD REGS WITH SQR(2)/2
@@ -54,7 +108,11 @@ ADVGRP.ASM:836 B90081BA0000  CMPONE: MOVRI 201O,0,0,0 ;MAKE SURE FAC IS LESS THA
 ADVGRP.ASM:920 D1EAD1EAD1EA  HLFDE ;NOW CALC NO. OF BYTES PER SCAN LINE | HLFDE | HLFDE
 ADVGRP.ASM:968 2E3A07  INS86 56 ;CS OVERRIDE
 ADVGRP.ASM:999 D1EB  HLFHL ;DIVIDE BY TWO [E]-1 TIMES
+ADVGRP.ASM:1113 F7DA  DRUP: NEGDE ;MOVE +0,-Y (after DRWTAB, which jumps there)
+ADVGRP.ASM:1150 F7DA  DRLEFT: NEGDE ;MOVE -X,+0 (DRWTAB jumps there)
+ADVGRP.ASM:1156 F7DA  DRWHHH: NEGDE ;MOVE -X,-Y (DRWTAB jumps there)
 ADVGRP.ASM:1162 F7DA  DRWHHC: NEGDE
+ADVGRP.ASM:1164 F7DA  DRWGGG: NEGDE ;MOVE -X,+Y (DRWTAB jumps there)
 ADVGRP.ASM:1246 F7DA  NEGDE ;ALWAYS NEGATE NEW DY
 ADVGRP.ASM:1251 F7DBF7DA  NEGHL | NEGDE ;NEGATE BOTH DELTAS
 ADVGRP.ASM:1318 D1EAD1EA  DSCPOS: HLFDE ;DIVIDE BY FOUR | HLFDE
@@ -63,6 +121,7 @@ BIMISC.ASM:138 391E6404  INS86 71,36,FRETOP ;CMP FRETOP,BX
 BIMISC.ASM:156 391E6404  INS86 71,36,FRETOP ;CMP FRETOP,BX
 BIMISC.ASM:319 5E8BFBFC2EA6568BDF  INS86 136 ;POP SI | INS86 213,373 ;MOV DI,BX | INS86 374 ;CLD | INS86 56 ;BYTE COMPARED TO IS IN CODE SEGMENT | INS86 246 ;CMPC-IS CHAR THE RIGHT ONE? | INS86 126 ;PUSH SI | INS86 213,337 ;MOV BX,DI
 BIMISC.ASM:586 BB0CFF  DB 273O ; SKIP ;"LXI H," OVER NEXT TWO
+BIMISC.ASM:662 B832C0  TON: DB 270O ; SKIP ;"MVI A," NON-ZERO QUANTITY (TRON's entry in the statement table; MOV AX,0C032h takes in TOFF's XOR AL,AL)
 BIMISC.ASM:898 2B166C01  INS86 53,26,STKLOW ;SUB DX,STKLOW
 BIMISC.ASM:903 8BC32BC28BD0  INS86 213,303 ;MOV AX,BX | INS86 53,302 ;SUB AX,DX | INS86 213,320 ;MOV DX,AX
 BIPRTU.ASM:172 BE32C0  DB 276O ; SKIP ;"CPI" OVER THE NEXT BYTE
@@ -168,3 +227,4 @@ IBMRES.ASM:980 8BF32EFFB42D78  INS86 213,363 ;MOV SI,BX (GET FUNCTION OFFSET IN 
 MACLNG.ASM:64 2E8A07  INS86 56 ;CS OVERRIDE
 MACLNG.ASM:81 2E8A07  INS86 56 ;CS OVERRIDE
 MACLNG.ASM:108 2E8B1F  INS86 56 ;CS OVERRIDE
+MACLNG.ASM:245 F7DA  NEGD: INS86 367,332 ;NEG DX,DX (ADVGRP: MOV BX,OFFSET NEGD ;NEGATE BEFORE RETURNING)
