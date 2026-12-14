@@ -27,5 +27,7 @@
 310 ' field: Type mismatch (13)
 320 PRINT #1,USING "ABC";1
 330 PRINT #1,USING "##";"S"
+340 ' PRINT USING to the screen, read back with SCREEN()
+350 CLS: PRINT USING "##.##";3.14159;: T$="": FOR C=1 TO 5: T$=T$+CHR$(SCREEN(1,C)): NEXT: PRINT #1,"[";T$;"]"
 800 CLOSE: SYSTEM
 900 PRINT #1,"ERROR";ERR;"IN";ERL: RESUME NEXT

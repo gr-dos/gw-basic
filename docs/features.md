@@ -85,7 +85,7 @@ come from running this build (error numbers as `ERR` gives them).
 | `ON ERROR GOTO`, `RESUME` | in | ERRORS | |
 | `ON` … `GOTO`/`GOSUB` | in | CONTROL | |
 | `ON PEN`, `PEN ON`/`OFF`/`STOP` | stub | DEVICES | accepted; never trapped |
-| `ON STRIG`, `STRIG ON`/`OFF`/`STOP` | stub | DEVICES | accepted; never trapped |
+| `ON STRIG`, `STRIG(n) ON`/`OFF`/`STOP`, `STRIG ON`/`OFF` | stub | DEVICES | accepted; never trapped. `STRIG STOP` is a syntax error |
 | `OPEN` | in | FILEIO, RANDFILE | `OPEN "O",#1,"F"` and `OPEN "F" FOR OUTPUT AS #1`; random access is `OPEN "F" AS #1 LEN=n`, without `FOR`: `FOR RANDOM` is a syntax error |
 | `OPTION BASE` | in | ARRAYS | |
 | `OUT` | in | MEMORY | |
@@ -95,7 +95,7 @@ come from running this build (error numbers as `ERR` gives them).
 | `PRESET`, `PSET` | in | GPOINT | |
 | `PRINT`, `?` | in | PRINTFMT | |
 | `PRINT USING` | in | PRINTUSE | |
-| `PRINT #`, `PRINT # USING` | in | FILEIO, PRINTUSE | |
+| `PRINT #`, `PRINT #n, USING` | in | FILEIO, PRINTUSE | |
 | `PUT` (file) | in | RANDFILE | |
 | `PUT` (graphics) | in | GGETPUT | |
 | `RANDOMIZE` | in | NUMFN | with a seed; without one it asks at the keyboard |
@@ -165,7 +165,7 @@ come from running this build (error numbers as `ERR` gives them).
 | `KYBD:` | in | KEYBOARD | |
 | `CONS:` | in | TEXTSCR | the screen, raw |
 | `SCRN:` | in | TEXTSCR | |
-| `LPT1:` to `LPT3:` | stub | DEVICES | output: Device Unavailable (68) |
+| `LPT1:`, `LPT2:`, `LPT3:` | stub | DEVICES | output: Device Unavailable (68) |
 | `COM1:`, `COM2:` | stub | DEVICES | `OPEN`: Device Timeout (24) |
 | `CAS1:` | out | DEVICES | Bad file name (64) |
 
