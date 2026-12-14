@@ -416,7 +416,12 @@ sub main (@argv) {
         my $d = $def{$name} // die "$module: $name is defined by no object\n";
         ($tmod, $tseg, $offset) = ($d->[0], $d->[1]{seg}, $d->[1]{offset});
       }
-      else { next }
+      else {
+        # A group or a frame number as the target: none here, and what it
+        # points at would not be known.
+        die sprintf("%s: a fixup at %s+%04Xh whose target is a %s, which this does not follow\n",
+          $module, $obj->{segs}[$f->{seg}]{name}, $f->{offset}, $t->{kind} eq 'grp' ? 'group' : 'frame');
+      }
       my $s = $obj{$tmod}{segs}[$tseg];
       next unless $s->{class} =~ /^CODE/i;
       my $word = join '', map { $obj->{bytes}{$f->{seg}}{$f->{offset} + $_} // "\0" } 0, 1;
