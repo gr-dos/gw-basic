@@ -72,13 +72,18 @@ OSINI1:	MOV	OSVSEG,BX
 
 ; OSTERM: called once by GWTERM, before SYSTEM returns to DOS. From a
 ; graphics mode, back to 80x25 text, which clears the screen and homes
-; the cursor. In text, the BIOS cursor goes where the editor's is, so
-; that DOS writes below what BASIC wrote: only CSRDSP moves it, when
-; BASIC waits for a key, so a program that ends in SYSTEM without one
-; (GWBASIC PROG) would leave it where OSINIT's mode set put it, at the
-; top, for DOS's prompt to overwrite. CSRDSP may have hidden the cursor
-; or changed its shape: restore the shape OSINIT saved, or this mode's
-; usual underline if that one was hidden too.
+; the cursor. In text, the BIOS cursor goes where the editor's is, the
+; cell BASIC would write next, so that DOS goes on from there: only
+; CSRDSP moves it, when BASIC waits for a key, so a program that ends in
+; SYSTEM without one (GWBASIC PROG) would leave it where OSINIT's mode
+; set put it, at the top, for DOS to write over. After a full line the
+; editor's column is one past the edge, and its next character starts
+; the next line: so does DOS's, at column 1 below, scrolled up into
+; view at the bottom (as by the BIOS's line feed), not on the line's
+; last character. Not SCNPOS, which keeps the column within the line.
+; CSRDSP may have hidden the cursor or changed its shape: restore the
+; shape OSINIT saved, or this mode's usual underline if that one was
+; hidden too.
 OSTERM:	PUSH	AX
 	PUSH	BX
 	PUSH	CX
@@ -88,15 +93,20 @@ OSTERM:	PUSH	AX
 	MOV	AX,0003H
 	INT	10H
 	JMP	SHORT OSTRM0
-OSTRMT:	MOV	DH,CSRY		; row and column, 1-based; the column
-	MOV	DL,CSRX		;   may be one past the edge
-	CMP	DL,LINLEN
-	JBE	OSTRMP
-	MOV	DL,LINLEN
-OSTRMP:	DEC	DH
-	DEC	DL
-	MOV	AH,2		; move it
+OSTRMT:	MOV	DH,BYTE PTR CSRY	; row and column, 1-based; the
+	MOV	DL,BYTE PTR CSRX	;   column may be one past the edge
+	DEC	DH
 	XOR	BH,BH
+	CMP	DL,BYTE PTR LINLEN
+	JA	OSTRMW
+	DEC	DL
+	MOV	AH,2		; move it there
+	INT	10H
+	JMP	SHORT OSTRM0
+OSTRMW:	XOR	DL,DL		; past the edge: column 1, and a line
+	MOV	AH,2		;   feed, which moves down or scrolls
+	INT	10H
+	MOV	AX,0E0AH
 	INT	10H
 OSTRM0:	MOV	CX,OSCSHP
 	TEST	CH,20H
@@ -734,7 +744,7 @@ OSCOLS	DB	COLS		; text columns
 OSPAL	DB	30H		; CGA colour select register, as set
 OSNOCL	DB	0		; 1: SCREEN 1 is without colour (burst)
 	EXTRN	OGFG:BYTE, OGBG:BYTE
-	EXTRN	CSRX:BYTE, CSRY:BYTE, LINLEN:BYTE
+	EXTRN	CSRX:WORD, CSRY:WORD, LINLEN:WORD	; as SCNDRV has them
 DSEG	ENDS
 
 	END

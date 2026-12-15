@@ -30,9 +30,9 @@ DSEG	SEGMENT PUBLIC 'DATASG'
 OGFG	DB	?		; OEMGRP's text colours, for OEMSCN
 OGBG	DB	?
 	PUBLIC	CSRX, CSRY, LINLEN
-CSRX	DB	?		; the editor's cursor, for OEMSCN's OSTERM,
-CSRY	DB	?		;   which SCROLLT does not call
-LINLEN	DB	?
+CSRX	DW	?		; the editor's cursor, as SCNDRV's, for
+CSRY	DW	?		;   OEMSCN's OSTERM, which SCROLLT does not
+LINLEN	DW	?		;   call
 
 ; Each case: source column, row; destination column, row; columns, rows;
 ; 1 if SCROLL must copy, 0 if it must change nothing.
