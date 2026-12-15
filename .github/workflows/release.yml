@@ -1,10 +1,14 @@
 # main changes only by merging a PR, so a push to main is a merge. If
-# VERSION names a version that has no tag, check, build and test that merge
-# commit as ci does, the release files too (make test runs test-dist), tag
-# it v<VERSION> and publish a release with the DOS package for GR-DOS's
-# C:\LANG, gwbasic-<VERSION>-dos.zip, its .sha256 and the source,
-# gwbasic-<VERSION>-src.zip (README.md, "Releasing"). If any step fails,
-# nothing is published.
+# VERSION names a version not yet released, check, build and test that
+# merge commit as ci does, the release files too (make test runs
+# test-dist), check they are what may be published (check-dist --release),
+# and publish release v<VERSION>: the DOS package for GR-DOS's C:\LANG,
+# gwbasic-<VERSION>-dos.zip, its .sha256 and the source,
+# gwbasic-<VERSION>-src.zip. scripts/release publishes it as a draft
+# first, reads every asset back, and only then publishes it, which makes
+# the tag. A version already released is skipped; one half published, or
+# a tag lookup that fails, fails the run, changing nothing (README.md,
+# "Releasing", says how to recover).
 
 name: release
 
@@ -26,62 +30,63 @@ defaults:
 jobs:
   release:
     runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Check version
-        id: version
-        run: |
-          version=$(cat VERSION)
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
-            echo "v$version is already released"
-            echo "new=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "releasing v$version"
-            echo "new=true" >> "$GITHUB_OUTPUT"
-          fi
-
       - uses: shogo82148/actions-setup-perl@a99edab616eaa8a66bbc16363c77a83361e5f2ce # v1.44.3
-        if: steps.version.outputs.new == 'true'
         with:
           perl-version: 5.42.3
           enable-modules-cache: false
 
+      # new, or released (the steps below are skipped); anything else fails.
+      - name: Release state
+        id: state
+        run: |
+          version=$(cat VERSION)
+          state=$(scripts/release state "$version")
+          echo "v$version: $state"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "new=$([ "$state" = new ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: steps.version.outputs.new == 'true'
+        if: steps.state.outputs.new == 'true'
         with:
           path: build/tools
           key: tools-ubuntu-24.04-${{ hashFiles('scripts/fetch-grdos', 'scripts/fetch-jwasm', 'scripts/fetch-watcom', 'scripts/fetch-grdos-image') }}
 
       - name: Fetch tools
-        if: steps.version.outputs.new == 'true'
+        if: steps.state.outputs.new == 'true'
         run: |
           scripts/fetch-jwasm
           scripts/fetch-watcom
           scripts/fetch-grdos-image
 
       - name: Install QEMU, mtools and zip
-        if: steps.version.outputs.new == 'true'
+        if: steps.state.outputs.new == 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 mtools zip
 
       - name: Check, build and test
-        if: steps.version.outputs.new == 'true'
+        if: steps.state.outputs.new == 'true'
         run: |
           make check
           make gwbasic
           make test
 
-      - name: Create release
-        if: steps.version.outputs.new == 'true'
+      # The files to publish: HEAD's, with no changes, and the reference
+      # build's GWBASIC.EXE.
+      - name: Check the release files
+        if: steps.state.outputs.new == 'true'
+        run: scripts/check-dist --release build/GWBASIC.EXE build/dist
+
+      - name: Publish
+        if: steps.state.outputs.new == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ steps.state.outputs.version }}
         run: |
-          zip=build/dist/gwbasic-$VERSION-dos.zip
-          src=build/dist/gwbasic-$VERSION-src.zip
           {
             echo "Microsoft's 1983 GW-BASIC, built from its source for GR-DOS and other 16-bit DOS: an 8086 or better, with a CGA or MDA screen."
             echo
@@ -91,12 +96,8 @@ jobs:
             echo "SHA-256:"
             echo
             echo '```text'
-            cat "$zip.sha256"
+            cat "build/dist/gwbasic-$VERSION-dos.zip.sha256"
             (cd build/dist && sha256sum "gwbasic-$VERSION-src.zip")
             echo '```'
           } > build/notes.md
-          gh release create "v$VERSION" "$zip" "$zip.sha256" "$src" \
-            --target "$GITHUB_SHA" \
-            --title "v$VERSION" \
-            --notes-file build/notes.md \
-            --generate-notes
+          scripts/release publish "$VERSION" "$GITHUB_SHA" build/dist build/notes.md
