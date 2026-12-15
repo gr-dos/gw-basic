@@ -12,7 +12,7 @@ our @EXPORT_OK = qw( dos_program run_bat results run_id watch );
 =head1 SYNOPSIS
 
  my $id = run_id();                           # e.g. 'GWB-3F9A01C7'
- my $bat = run_bat($id, qw( SMOKE FILEIO ));  # RUN.BAT, CRLF lines
+ my $bat = run_bat($id, 'C:\GWBASIC', qw( SMOKE FILEIO ));  # RUN.BAT, CRLF lines
  my $r = results($serial, $id, qw( SMOKE FILEIO ));
  # $r->{done}, $r->{running} (a name or undef), $r->{error} (or undef),
  # $r->{tests}{SMOKE} = { text => " 4 \n" } or { missing => 1 }
@@ -31,7 +31,8 @@ F<NAME.BAS> and any fixtures, so no test sees another's files. For each
 test, in order, it sends C<ID START NAME>, goes to the test's directory and
 deletes F<RESULT.TXT>. If the file is still there (read-only, say), it
 sends C<ID STALE NAME> and does not run the test. Otherwise it runs
-C<C:\GWBASIC NAME.BAS>, which must write F<RESULT.TXT> and end with
+GW-BASIC by the full name it is given, C<C:\GWBASIC NAME.BAS> say, which
+must write F<RESULT.TXT> and end with
 C<SYSTEM>, and then sends
 
  ID RESULT NAME
@@ -92,8 +93,9 @@ sub dos_program ($data) {
   return $data =~ s/\r?\n/\r\n/gr;
 }
 
-sub run_bat ($id, @names) {
+sub run_bat ($id, $gwbasic, @names) {
   $id =~ /\A$MARK\z/ or die "run_bat: '$id' is not a run id\n";
+  $gwbasic =~ /\A[A-Z]:(?:\\[A-Z0-9_]{1,8})+\z/ or die "run_bat: '$gwbasic' is not a program's full DOS name\n";
   my @lines = ('@ECHO OFF', 'C:');
   my $i = 0;
   for my $n (@names) {
@@ -104,7 +106,7 @@ sub run_bat ($id, @names) {
       "CD \\T\\$n",
       'IF EXIST RESULT.TXT DEL RESULT.TXT',
       "IF EXIST RESULT.TXT GOTO S$i",
-      "C:\\GWBASIC $n.BAS",
+      "$gwbasic $n.BAS",
       "IF NOT EXIST RESULT.TXT GOTO M$i",
       "ECHO $id RESULT $n>AUX",
       'TYPE RESULT.TXT>AUX',

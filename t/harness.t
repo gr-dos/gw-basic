@@ -29,7 +29,7 @@ subtest 'a program as DOS holds it' => sub {
 };
 
 subtest 'RUN.BAT' => sub {
-  my $bat = run_bat($ID, qw( SMOKE FILEIO ));
+  my $bat = run_bat($ID, 'C:\\GWBASIC', qw( SMOKE FILEIO ));
   unlike $bat, qr/(?<!\r)\n/, 'CR LF lines';
   my @l = split /\r\n/, $bat;
   is_deeply [ @l[0 .. 1] ], [ '@ECHO OFF', 'C:' ], 'on C:';
@@ -54,9 +54,15 @@ subtest 'RUN.BAT' => sub {
   is $l[18], "ECHO $ID START FILEIO>AUX", 'then the next';
   ok((grep { $_ eq ':E2' } @l), 'with its own labels');
   is_deeply [ @l[-2, -1] ], [ 'CD \\', "ECHO $ID DONE>AUX" ], 'then done';
-  ok !eval { run_bat($ID, 'smoke'); 1 }, 'a name DOS would not keep';
+  ok !eval { run_bat($ID, 'C:\\GWBASIC', 'smoke'); 1 }, 'a name DOS would not keep';
   like $@, qr/'smoke' is not a DOS name/, 'says so';
-  ok !eval { run_bat('GWB', 'SMOKE'); 1 }, 'not a run id';
+  ok !eval { run_bat('GWB', 'C:\\GWBASIC', 'SMOKE'); 1 }, 'not a run id';
+  my @p = split /\r\n/, run_bat($ID, 'C:\\LANG\\GWBASIC\\GWBASIC', 'SMOKE');
+  is $p[6], 'C:\\LANG\\GWBASIC\\GWBASIC SMOKE.BAS', 'GW-BASIC run by the full name given';
+  for my $bad ('GWBASIC', 'C:\\LANG\\GW BASIC', 'C:\\lang\\GWBASIC', 'C:\\', 'C:\\GWBASIC.EXE\\X\\') {
+    ok !eval { run_bat($ID, $bad, 'SMOKE'); 1 }, "not a full DOS name: $bad";
+    like $@, qr/is not a program's full DOS name/, 'says so';
+  }
 };
 
 subtest 'results' => sub {
