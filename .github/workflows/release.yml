@@ -1,0 +1,102 @@
+# main changes only by merging a PR, so a push to main is a merge. If
+# VERSION names a version that has no tag, check, build and test that merge
+# commit as ci does, the release files too (make test runs test-dist), tag
+# it v<VERSION> and publish a release with the DOS package for GR-DOS's
+# C:\LANG, gwbasic-<VERSION>-dos.zip, its .sha256 and the source,
+# gwbasic-<VERSION>-src.zip (README.md, "Releasing"). If any step fails,
+# nothing is published.
+
+name: release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check version
+        id: version
+        run: |
+          version=$(cat VERSION)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "v$version is already released"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "releasing v$version"
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: shogo82148/actions-setup-perl@a99edab616eaa8a66bbc16363c77a83361e5f2ce # v1.44.3
+        if: steps.version.outputs.new == 'true'
+        with:
+          perl-version: 5.42.3
+          enable-modules-cache: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.version.outputs.new == 'true'
+        with:
+          path: build/tools
+          key: tools-ubuntu-24.04-${{ hashFiles('scripts/fetch-grdos', 'scripts/fetch-jwasm', 'scripts/fetch-watcom', 'scripts/fetch-grdos-image') }}
+
+      - name: Fetch tools
+        if: steps.version.outputs.new == 'true'
+        run: |
+          scripts/fetch-jwasm
+          scripts/fetch-watcom
+          scripts/fetch-grdos-image
+
+      - name: Install QEMU, mtools and zip
+        if: steps.version.outputs.new == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 mtools zip
+
+      - name: Check, build and test
+        if: steps.version.outputs.new == 'true'
+        run: |
+          make check
+          make gwbasic
+          make test
+
+      - name: Create release
+        if: steps.version.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          zip=build/dist/gwbasic-$VERSION-dos.zip
+          src=build/dist/gwbasic-$VERSION-src.zip
+          {
+            echo "Microsoft's 1983 GW-BASIC, built from its source for GR-DOS and other 16-bit DOS: an 8086 or better, with a CGA or MDA screen."
+            echo
+            echo "- \`gwbasic-$VERSION-dos.zip\`: the DOS package, one directory, \`GWBASIC\`, with \`GWBASIC.EXE\`, \`README.TXT\`, \`LICENSE.TXT\` (every notice it needs) and \`GWBASIC.LIC\`. Unzip it into \`C:\\LANG\` (GR-DOS's place for languages) or anywhere, and run \`GWBASIC\\GWBASIC.EXE\`; it needs no other files and nothing in the environment."
+            echo "- \`gwbasic-$VERSION-src.zip\`: the source this release was built from, which builds the same \`GWBASIC.EXE\` byte for byte."
+            echo
+            echo "SHA-256:"
+            echo
+            echo '```text'
+            cat "$zip.sha256"
+            (cd build/dist && sha256sum "gwbasic-$VERSION-src.zip")
+            echo '```'
+          } > build/notes.md
+          gh release create "v$VERSION" "$zip" "$zip.sha256" "$src" \
+            --target "$GITHUB_SHA" \
+            --title "v$VERSION" \
+            --notes-file build/notes.md \
+            --generate-notes
