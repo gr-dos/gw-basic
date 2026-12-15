@@ -1,0 +1,93 @@
+#!/usr/bin/env perl
+# A stand-in for gh api and git ls-remote, as scripts/release uses them,
+# keeping GitHub's releases and origin's tags in the directory
+# $FAKE_RELEASE: state.json, and each asset's bytes in asset-ID. Run as
+# release-gh for gh, and with FAKE_AS=git for git. $FAKE_FAIL makes one
+# step fail: ls-remote (status 128), upload:NAME, corrupt:NAME (the asset
+# is stored wrong), publish (the PATCH fails), or tag-elsewhere (the
+# tag is made at another commit).
+
+use 5.042;
+use warnings;
+use JSON::PP ();
+
+my $dir = $ENV{FAKE_RELEASE} // die "FAKE_RELEASE not set\n";
+my $fail = $ENV{FAKE_FAIL} // '';
+my $json = JSON::PP->new->canonical;
+my $state = -f "$dir/state.json" ? $json->decode(do { local (@ARGV, $/) = "$dir/state.json"; <> }) : { releases => [], tags => {}, next => 1 };
+my $save = sub {
+  open my $fh, '>', "$dir/state.json" or die;
+  print $fh $json->encode($state);
+  close $fh or die;
+};
+open my $log, '>>', "$dir/calls" or die;
+say $log join ' ', ($ENV{FAKE_AS} // 'gh'), @ARGV;
+
+if(($ENV{FAKE_AS} // '') eq 'git') {
+  my ($cmd, @args) = @ARGV;
+  $cmd eq 'ls-remote' or die "fake git: $cmd\n";
+  exit 128 if $fail eq 'ls-remote';
+  my @refs = grep { m{\Arefs/} } @args;
+  my @hit = grep { $state->{tags}{ s{\Arefs/tags/}{}r } } grep { !/\^\{\}\z/ } @refs;
+  exit 2 unless @hit;
+  say "$state->{tags}{ s{\Arefs/tags/}{}r }\t$_" for @hit;
+  exit 0;
+}
+
+my ($api, @a) = @ARGV;
+$api eq 'api' or die "fake gh: $api\n";
+my ($method, %f, $input, $accept, @rest) = ('GET');
+while(@a) {
+  my $x = shift @a;
+  if($x eq '-X') { $method = shift @a }
+  elsif($x eq '-f' || $x eq '-F') {
+    my ($k, $v) = split /=/, shift(@a), 2;
+    $v = do { local (@ARGV, $/) = substr $v, 1; <> } if $x eq '-F' && $v =~ /\A@/;
+    $v = $v eq 'true' ? JSON::PP::true : $v eq 'false' ? JSON::PP::false : $v if $x eq '-F';
+    $f{$k} = $v;
+  }
+  elsif($x eq '--input') { $input = shift @a }
+  elsif($x eq '-H') { my $h = shift @a; $accept = 1 if $h =~ /Accept: application\/octet-stream/ }
+  elsif($x =~ /\A--(?:paginate|slurp)\z/) { }
+  else { push @rest, $x }
+}
+my ($path) = @rest;
+
+if($method eq 'GET' && $path =~ m{\Arepos/[^/]+/[^/]+/releases\z}) {
+  print $json->encode([ $state->{releases} ]);
+}
+elsif($method eq 'POST' && $path =~ m{\Arepos/[^/]+/[^/]+/releases\z}) {
+  my $r = { id => $state->{next}++, tag_name => $f{tag_name}, target_commitish => $f{target_commitish},
+    draft => $f{draft} ? JSON::PP::true : JSON::PP::false, assets => [], body => $f{body} };
+  push $state->{releases}->@*, $r;
+  $save->();
+  print $json->encode($r);
+}
+elsif($method eq 'POST' && $path =~ m{\Ahttps://uploads\.github\.com/repos/[^/]+/[^/]+/releases/(\d+)/assets\?name=(.+)\z}) {
+  my ($id, $name) = ($1, $2);
+  exit 1 if $fail eq "upload:$name";
+  my ($r) = grep { $_->{id} == $id } $state->{releases}->@* or exit 1;
+  my $data = do { local (@ARGV, $/) = $input; <> };
+  $data .= 'x' if $fail eq "corrupt:$name";
+  my $a = { id => $state->{next}++, name => $name, size => length $data, state => 'uploaded' };
+  open my $fh, '>:raw', "$dir/asset-$a->{id}" or die;
+  print $fh $data;
+  close $fh;
+  push $r->{assets}->@*, $a;
+  $save->();
+  print $json->encode($a);
+}
+elsif($method eq 'GET' && $accept && $path =~ m{/releases/assets/(\d+)\z}) {
+  open my $fh, '<:raw', "$dir/asset-$1" or exit 1;
+  local $/;
+  print scalar <$fh>;
+}
+elsif($method eq 'PATCH' && $path =~ m{/releases/(\d+)\z}) {
+  exit 1 if $fail eq 'publish';
+  my ($r) = grep { $_->{id} == $1 } $state->{releases}->@* or exit 1;
+  $r->{draft} = JSON::PP::false if exists $f{draft} && !$f{draft};
+  $state->{tags}{ $r->{tag_name} } //= $fail eq 'tag-elsewhere' ? 'f' x 40 : $r->{target_commitish};
+  $save->();
+  print $json->encode($r);
+}
+else { die "fake gh: $method @rest\n" }

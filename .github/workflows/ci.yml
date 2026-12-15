@@ -51,9 +51,10 @@ jobs:
       - name: Install QEMU and mtools
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 mtools
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 mtools zip
 
-      # smoke, oem-test, run-tests and harness-test, under GR-DOS in QEMU.
+      # smoke, oem-test, run-tests, harness-test and test-dist, under GR-DOS in
+      # QEMU.
       - name: Test
         run: make test
 
@@ -61,7 +62,8 @@ jobs:
         if: always()
         run: |
           for f in build/smoke/*.txt build/oem-test/*.txt build/run-tests/*.txt build/run-tests/serial.log \
-                   build/harness-test/*.txt build/harness-test/serial.log; do
+                   build/harness-test/*.txt build/harness-test/serial.log \
+                   build/run-package/*.txt build/run-package/serial.log; do
             [ -f "$f" ] && { echo "== $f"; cat "$f"; }
           done
           true

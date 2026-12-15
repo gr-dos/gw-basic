@@ -5,6 +5,7 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib";
 use File::Basename qw( basename );
+use Zip qw( read_zip );
 use DosVM;
 use GrDos qw( test_floppy hd_image hd_files save_screen @HD_CHS );
 use Harness qw( dos_program run_bat run_id watch );
@@ -16,6 +17,7 @@ use Snap qw( check_screens );
 =head1 SYNOPSIS
 
  scripts/run-tests GWBASIC.EXE TESTDIR OUTDIR    (e.g. build/GWBASIC.EXE tests/bas build/run-tests)
+ scripts/run-tests PACKAGE.zip TESTDIR OUTDIR    (e.g. build/dist/gwbasic-0.01-dos.zip ...)
 
 =head1 DESCRIPTION
 
@@ -26,7 +28,10 @@ directory F<NAME/>, if there is one, are its fixtures.
 
 QEMU boots a test-only copy of GR-DOS's pinned floppy as A:
 (C<test_floppy>), whose F<AUTOEXEC.BAT> runs F<C:\RUN.BAT>. C: is a hard
-disk image (C<hd_image>) holding GWBASIC.EXE, F<RUN.BAT>
+disk image (C<hd_image>) holding GWBASIC.EXE (or, given the release's
+package, F<scripts/dist>'s zip, that installed as GR-DOS installs a
+language: its one directory in F<C:\LANG>, and GWBASIC.EXE run there by
+its full name, F<C:\LANG\GWBASIC\GWBASIC>), F<RUN.BAT>
 (C<scripts/lib/Harness.pm>), and for each test a directory F<C:\T\NAME>
 with F<NAME.BAS>, with CR LF line ends, and its fixtures, read-only
 (those named F<*.BAS>, programs it loads, with CR LF line ends too, unless
@@ -65,7 +70,7 @@ C<qemu-system-i386> and mtools.
 
 =cut
 
-die "usage: $0 GWBASIC.EXE TESTDIR OUTDIR\n" unless @ARGV == 3;
+die "usage: $0 GWBASIC.EXE|PACKAGE.zip TESTDIR OUTDIR\n" unless @ARGV == 3;
 my ($exe, $tests, $out) = @ARGV;
 -f $exe or die "$exe: not found\n";
 my @names = sort map { basename($_) =~ s/\.BAS\z//r } glob "$tests/*.BAS";
@@ -90,6 +95,7 @@ for my $f (sort glob "$tests/*.png") {
   $is_test{$n} or die "$f: no test $n.BAS\n";
   $golden{$n}{$s} = $f;
 }
+my @package = $exe =~ /\.zip\z/i ? read_package($exe) : ();    # ( DIR, its files )
 $out = reset_outdir($out, 'run-tests');
 my $TEST_SECS = 20;    # a test's time from its START to its result
 
@@ -113,12 +119,45 @@ sub spew ($path, $data) {
   close $fh or die "$path: $!\n";
 }
 
-# C: holds GWBASIC.EXE, RUN.BAT, and each test in C:\T\NAME: NAME.BAS as
-# DOS text, and its fixtures, read-only.
+# The package's files, in DIR, as [ name, contents ]: one directory, 8.3
+# names in capitals, GWBASIC.EXE among them.
+sub read_package ($zip) {
+  my (%dirs, @files);
+  for my $e (read_zip($zip)) {
+    my $name = $e->{name};
+    my ($dir) = $name =~ m{\A([A-Z0-9_]{1,8})/[A-Z0-9_]{1,8}(?:\.[A-Z0-9_]{1,3})?\z}
+      or die "$zip: $name: not one directory and an 8.3 upper-case file\n";
+    $dirs{$dir}++;
+    push @files, [ $name, $e->{data} ];
+  }
+  my @dirs = keys %dirs;
+  @dirs == 1 or die "$zip: not one directory\n";
+  grep { $_->[0] eq "$dirs[0]/GWBASIC.EXE" } @files or die "$zip: no $dirs[0]/GWBASIC.EXE\n";
+  return ($dirs[0], @files);
+}
+
+# C: holds GW-BASIC, RUN.BAT, and each test in C:\T\NAME: NAME.BAS as
+# DOS text, and its fixtures, read-only. GW-BASIC is GWBASIC.EXE in C:\,
+# or the package's directory in C:\LANG.
 my $id = run_id();
 mkdir "$out/c" or die "$out/c: $!\n";
-spew("$out/c/RUN.BAT", run_bat($id, @names));
-my @files = ([ 'GWBASIC.EXE' => $exe ], [ 'RUN.BAT' => "$out/c/RUN.BAT" ]);
+my ($gwbasic, @files);
+if(@package) {
+  my ($dir, @pkg) = @package;
+  mkdir "$out/c/LANG" or die "$out/c/LANG: $!\n";
+  mkdir "$out/c/LANG/$dir" or die "$out/c/LANG/$dir: $!\n";
+  for my $f (@pkg) {
+    spew("$out/c/LANG/$f->[0]", $f->[1]);
+    push @files, [ "LANG/$f->[0]" => "$out/c/LANG/$f->[0]" ];
+  }
+  $gwbasic = "C:\\LANG\\$dir\\GWBASIC";
+}
+else {
+  @files = ([ 'GWBASIC.EXE' => $exe ]);
+  $gwbasic = 'C:\\GWBASIC';
+}
+spew("$out/c/RUN.BAT", run_bat($id, $gwbasic, @names));
+push @files, [ 'RUN.BAT' => "$out/c/RUN.BAT" ];
 for my $n (@names) {
   spew("$out/c/$n.BAS", dos_program(slurp("$tests/$n.BAS")));
   push @files, [ "T/$n/$n.BAS" => "$out/c/$n.BAS" ];

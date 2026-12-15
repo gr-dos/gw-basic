@@ -1,0 +1,175 @@
+#!/usr/bin/env perl
+
+use 5.042;
+use warnings;
+use JSON::PP ();
+
+# ABSTRACT: Find whether a version is released, and publish it safely
+
+=head1 SYNOPSIS
+
+ scripts/release state VERSION
+ scripts/release publish VERSION COMMIT DISTDIR NOTES.md
+
+=head1 DESCRIPTION
+
+The release workflow's steps (F<.github/workflows/release.yml>), for the
+repository C<GITHUB_REPOSITORY> names, through C<gh api> and
+C<git ls-remote origin>. The release C<vVERSION> has three assets, the
+files F<scripts/dist> writes: F<gwbasic-VERSION-dos.zip>, its
+F<.sha256> and F<gwbasic-VERSION-src.zip>.
+
+=head2 state
+
+Prints C<new> if there is neither a tag C<vVERSION> nor a release of it,
+and C<released> if there are both, the release published with exactly
+its three assets, each uploaded, and the tag on the release's commit.
+Anything else is a publication that did not finish, or a tag made by
+hand: it says what it found and how to recover (README.md, "Releasing"),
+and exits 1. VERSION must be a version such as 0.01. A tag lookup that
+fails, rather than finding no tag (C<git ls-remote --exit-code>'s 2), is
+an error too: it never counts as no tag.
+
+=head2 publish
+
+Creates release C<vVERSION> of COMMIT as a draft, with NOTES.md and
+GitHub's notes, and uploads the three files from DISTDIR to it.
+GitHub makes no tag for a draft. Then it downloads each asset and
+checks it is the file's bytes, and only then publishes the draft, which
+makes the tag at COMMIT. Last, it checks the tag is at COMMIT. It never
+moves or deletes a tag. If a step fails, it stops there: a draft is
+left for C<state> to find, but nothing is published.
+
+C<RELEASE_GH> and C<RELEASE_GIT> name other programs to run for C<gh>
+and C<git>, for the tests.
+
+=cut
+
+my $GH = $ENV{RELEASE_GH} // 'gh';
+my $GIT = $ENV{RELEASE_GIT} // 'git';
+my $JSON = JSON::PP->new->canonical;
+
+sub usage () {
+  die "usage: $0 state VERSION\n       $0 publish VERSION COMMIT DISTDIR NOTES.md\n";
+}
+
+sub repo () {
+  my $r = $ENV{GITHUB_REPOSITORY} // '';
+  $r =~ m{\A[\w.-]+/[\w.-]+\z} or die "release: GITHUB_REPOSITORY is not OWNER/NAME: '$r'\n";
+  return $r;
+}
+
+# Run a command; its standard output, or die saying it failed.
+sub out (@cmd) {
+  open my $fh, '-|', @cmd or die "release: $cmd[0]: $!\n";
+  my $out = do { local $/; <$fh> } // '';
+  close $fh or die "release: failed (status " . ($? >> 8) . "): @cmd\n";
+  return $out;
+}
+
+sub gh_json (@args) { $JSON->decode(out($GH, 'api', @args)) }
+
+sub assets ($version) { ("gwbasic-$version-dos.zip", "gwbasic-$version-dos.zip.sha256", "gwbasic-$version-src.zip") }
+
+# The commit tag vVERSION names on origin, or undef if there is none.
+sub tag_commit ($version) {
+  my $ref = "refs/tags/v$version";
+  open my $fh, '-|', $GIT, 'ls-remote', '--exit-code', '--tags', 'origin', $ref, "$ref^{}"
+    or die "release: $GIT: $!\n";
+  my $out = do { local $/; <$fh> } // '';
+  close $fh;
+  # 2: no such tag; 0: found; anything else, or a signal: the lookup failed.
+  my $status = $? & 127 ? -1 : $? >> 8;
+  return undef if $status == 2;
+  $status == 0 or die "release: could not look up tag v$version on origin (git ls-remote status $status)\n";
+  my %sha = map { (split /\t/)[1] => (split /\t/)[0] } grep { length } split /\n/, $out;
+  # An annotated tag's commit is the peeled one.
+  return $sha{"$ref^{}"} // $sha{$ref} // die "release: git ls-remote gave no $ref:\n$out";
+}
+
+# Every release of tag vVERSION, drafts too (only a token that can
+# push sees those).
+sub releases ($version) {
+  my $all = gh_json('--paginate', '--slurp', "repos/${\ repo() }/releases");
+  return grep { $_->{tag_name} eq "v$version" } map { @$_ } @$all;
+}
+
+sub version_ok ($version) {
+  $version =~ /\A\d+\.\d\d\z/ or die "release: VERSION: '$version' is not a version such as 0.01\n";
+}
+
+my $RECOVER = "See README.md, \"Releasing\", to recover; nothing was changed.\n";
+
+sub state_of ($version) {
+  version_ok($version);
+  my $tag = tag_commit($version);
+  my @rel = releases($version);
+  my $v = "v$version";
+  if(!defined $tag) {
+    return 'new' unless @rel;
+    die "release: $v has no tag, but GitHub has " . @rel . " release(s) of it, "
+      . join(', ', map { $_->{draft} ? "draft $_->{id}" : "release $_->{id}" } @rel)
+      . ": a publication that did not finish. $RECOVER";
+  }
+  @rel or die "release: tag $v is at $tag, but there is no release of it. $RECOVER";
+  @rel == 1 or die "release: tag $v has " . @rel . " releases. $RECOVER";
+  my $r = $rel[0];
+  my @why;
+  push @why, 'it is a draft' if $r->{draft};
+  my @names = sort map { $_->{name} } $r->{assets}->@*;
+  my @want = sort(assets($version));
+  push @why, "its assets are @names, not @want" unless "@names" eq "@want";
+  push @why, "asset $_->{name} is $_->{state}, not uploaded" for grep { $_->{state} ne 'uploaded' } $r->{assets}->@*;
+  push @why, "it is of $r->{target_commitish}, not the tag's commit" if ($r->{target_commitish} // '') ne $tag;
+  @why and die "release: tag $v is at $tag, but its release $r->{id} is not complete: " . join('; ', @why) . ". $RECOVER";
+  return 'released';
+}
+
+sub slurp ($path) {
+  open my $fh, '<:raw', $path or die "release: $path: $!\n";
+  local $/;
+  return scalar <$fh>;
+}
+
+sub publish ($version, $commit, $dir, $notes) {
+  version_ok($version);
+  $commit =~ /\A[0-9a-f]{40}\z/ or die "release: '$commit' is not a commit's full SHA-1\n";
+  my $s = state_of($version);
+  $s eq 'new' or die "release: v$version is already released\n";
+  my $repo = repo();
+  my %file = map { $_ => slurp("$dir/$_") } assets($version);
+  my $rel = gh_json('-X', 'POST', "repos/$repo/releases", '-f', "tag_name=v$version", '-f', "target_commitish=$commit",
+    '-f', "name=v$version", '-F', "body=\@$notes", '-F', 'draft=true', '-F', 'generate_release_notes=true');
+  my $id = $rel->{id} // die "release: GitHub gave the draft no id\n";
+  $rel->{draft} or die "release: the release GitHub made, $id, is not a draft\n";
+  say "release: draft $id of v$version";
+  for my $name (assets($version)) {
+    gh_json('-X', 'POST', "https://uploads.github.com/repos/$repo/releases/$id/assets?name=$name",
+      '-H', 'Content-Type: application/octet-stream', '--input', "$dir/$name");
+    say "release: uploaded $name";
+  }
+  # The draft as GitHub has it: exactly these assets, each the file's bytes.
+  ($rel) = grep { $_->{id} == $id } releases($version) or die "release: draft $id is gone\n";
+  my @names = sort map { $_->{name} } $rel->{assets}->@*;
+  "@names" eq join(' ', sort keys %file) or die "release: draft $id has assets @names\n";
+  for my $a ($rel->{assets}->@*) {
+    $a->{state} eq 'uploaded' or die "release: draft $id: $a->{name} is $a->{state}\n";
+    my $got = out($GH, 'api', '-H', 'Accept: application/octet-stream', "repos/$repo/releases/assets/$a->{id}");
+    $got eq $file{ $a->{name} } or die "release: draft $id: $a->{name} is not $dir/$a->{name}\n";
+  }
+  say "release: draft $id's assets are the release files";
+  gh_json('-X', 'PATCH', "repos/$repo/releases/$id", '-F', 'draft=false');
+  my $tag = tag_commit($version) // die "release: published $id, but there is no tag v$version\n";
+  $tag eq $commit or die "release: published $id, but tag v$version is at $tag, not $commit: do not move it; see README.md, \"Releasing\"\n";
+  my $st = state_of($version);
+  $st eq 'released' or die "release: published $id, but v$version is not complete\n";
+  say "release: v$version published, tag at $commit";
+}
+
+my $cmd = shift // usage();
+usage() unless $cmd eq 'state' && @ARGV == 1 || $cmd eq 'publish' && @ARGV == 4;
+eval {
+  if($cmd eq 'state') { say state_of($ARGV[0]) }
+  else { publish(@ARGV) }
+  1;
+} or do { print STDERR $@; exit 1 };

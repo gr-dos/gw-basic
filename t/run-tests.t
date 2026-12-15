@@ -65,4 +65,37 @@ subtest 'no .OUT' => sub {
   like $out, qr{/t/A\.OUT: not found}, 'says so';
 };
 
+# run-tests on the corpus %ok, given a package zip of ENTRIES (name =>
+# content), or of these bytes.
+sub run_package ($entries) {
+  my $dir = tempdir(CLEANUP => 1);
+  write_file("$dir/t/$_", $ok{$_}) for sort keys %ok;
+  my $zip = "$dir/gwbasic-0.01-dos.zip";
+  if(ref $entries) {
+    # Written by Info-ZIP, as scripts/dist writes the package.
+    write_file("$dir/z/$_", $entries->{$_}) for keys %$entries;
+    system('sh', '-c', 'cd "$1" && shift && zip -q -X -D "$@"', 'sh', "$dir/z", $zip, sort keys %$entries) == 0
+      or die "zip failed\n";
+  }
+  else { write_file($zip, $entries) }
+  my $out = qx{"$^X" "$run" "$zip" "$dir/t" "$dir/out" 2>&1};
+  return ($? >> 8, $out, -e "$dir/out");
+}
+
+subtest 'a package that is not one' => sub {
+  for my $case (
+    [ 'not a zip', 'MZ', qr/not a zip/ ],
+    [ 'two directories', { 'GWBASIC/GWBASIC.EXE' => 'MZ', 'OTHER/README.TXT' => '' }, qr/not one directory\n/ ],
+    [ 'no GWBASIC.EXE', { 'GWBASIC/BASIC.EXE' => 'MZ' }, qr{no GWBASIC/GWBASIC\.EXE} ],
+    [ 'a file at the root', { 'GWBASIC.EXE' => 'MZ' }, qr{GWBASIC\.EXE: not one directory and an 8\.3 upper-case file} ],
+    [ 'a lower-case name', { 'GWBASIC/GWBASIC.EXE' => 'MZ', 'GWBASIC/readme.txt' => '' }, qr{readme\.txt: not one directory} ],
+  ) {
+    my ($what, $entries, $why) = @$case;
+    my ($status, $out, $made) = run_package($entries);
+    isnt $status, 0, "$what: fails";
+    like $out, $why, 'says so';
+    ok !$made, 'before making anything';
+  }
+};
+
 done_testing;

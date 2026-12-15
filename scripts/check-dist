@@ -1,0 +1,199 @@
+#!/usr/bin/env perl
+
+use 5.042;
+use warnings;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Digest::SHA qw( sha256_hex );
+use IPC::Open2 qw( open2 );
+use Zip qw( read_zip );
+
+# ABSTRACT: Check the release files scripts/dist made
+
+=head1 SYNOPSIS
+
+ scripts/check-dist [--release] GWBASIC.EXE DISTDIR    (e.g. build/GWBASIC.EXE build/dist)
+
+=head1 DESCRIPTION
+
+Run from the checkout. Checks DISTDIR as F<scripts/dist> describes it,
+for the version in F<VERSION>, and as GR-DOS takes a language package
+(its F<docs/lang.md>, "Adding a language"):
+
+=over
+
+=item *
+
+DISTDIR holds the package, its F<.sha256> and the source zip, and
+nothing else (but F<scripts/dist>'s marker); the F<.sha256> is the
+package's, as C<sha256sum> writes it.
+
+=item *
+
+Both zips are plain and intact, as GR-DOS's dist16 reads a package
+(C<read_zip> in F<scripts/lib/Zip.pm>): the central directory and the
+local headers agree, every CRC and size is right, and there is no
+data descriptor, comment or data after the end.
+
+=item *
+
+The package holds exactly F<GWBASIC/GWBASIC.EXE>, F<GWBASIC.LIC>,
+F<LICENSE.TXT> and F<README.TXT>, in that order: one directory, an 8.3
+name in capitals without an extension, with 8.3 names in capitals, and
+no entry for a directory.
+
+=item *
+
+F<GWBASIC.EXE> is GWBASIC.EXE, byte for byte. F<GWBASIC.LIC> is
+F<LICENSE>, and F<LICENSE.TXT> holds F<NOTICE>, F<LICENSE> and
+F<upstream/LICENSE>, each the same text but for line ends and trailing
+white space. F<README.TXT> is F<dist/README.TXT> with the version and
+the commit filled in.
+
+=item *
+
+The text files are ASCII, each line ended by CR LF; F<README.TXT>'s
+lines are at most 79 characters (the notices are as their sources have
+them).
+
+=item *
+
+The source zip holds every file git tracks at C<HEAD>, under
+F<gwbasic-VERSION/>, in git's order, each the same bytes as git's blob,
+and nothing else.
+
+=back
+
+With C<--release>, as the release workflow runs it, the files must also
+be what is published: git's tracked files and index have no changes, so
+the package was built from C<HEAD>, as the source is; F<README.TXT>
+names C<HEAD> and no changes; and GWBASIC.EXE is the reference build,
+the SHA-256 that F<docs/reference-build.sha256> records.
+
+Prints each failure, and exits 1 if there are any.
+
+=cut
+
+my $release = @ARGV && $ARGV[0] eq '--release' ? shift @ARGV : undef;
+die "usage: $0 [--release] GWBASIC.EXE DISTDIR\n" unless @ARGV == 2;
+my ($exe, $dir) = @ARGV;
+my @bad;
+
+sub slurp ($path) {
+  open my $fh, '<:raw', $path or die "check-dist: $path: $!\n";
+  local $/;
+  return scalar <$fh>;
+}
+
+sub git (@args) {
+  open my $fh, '-|', 'git', @args or die "check-dist: git: $!\n";
+  my $out = do { local $/; <$fh> } // '';
+  close $fh or die "check-dist: git @args failed\n";
+  return $out;
+}
+
+# Text without its line ends' CRs or trailing white space, ending in LF.
+sub plain ($text) {
+  $text =~ s/\r//g;
+  $text =~ s/[ \t]+$//mg;
+  $text .= "\n" unless $text =~ /\n\z/;
+  return $text;
+}
+
+# A zip's entries, in order, as an array (empty for an empty zip); or
+# undef, the failure noted, if it is not plain and intact.
+sub entries ($path) {
+  my @e = eval { read_zip($path) };
+  if($@) { push @bad, $@ =~ s/\n\z//r; return undef }
+  return \@e;
+}
+
+my $version = slurp('VERSION') =~ s/\s+\z//r;
+my $pkg = "gwbasic-$version-dos.zip";
+my $src = "gwbasic-$version-src.zip";
+my $commit = git('rev-parse', 'HEAD') =~ s/\n\z//r;
+
+opendir my $dh, $dir or die "check-dist: $dir: $!\n";
+my @have = sort grep { !/\A\.(?:|\.|dist)\z/ } readdir $dh;
+my @want = sort $pkg, "$pkg.sha256", $src;
+push @bad, "$dir: holds @have, not @want" unless "@have" eq "@want";
+
+if(-f "$dir/$pkg.sha256" && -f "$dir/$pkg") {
+  my $line = sha256_hex(slurp("$dir/$pkg")) . "  $pkg\n";
+  push @bad, "$dir/$pkg.sha256: not the package's SHA-256 ($line)" unless slurp("$dir/$pkg.sha256") eq $line;
+}
+
+if($release) {
+  my $changes = git('status', '--porcelain', '--untracked-files=no');
+  push @bad, "release: the checkout has changes git tracks, so the package is not HEAD's:\n$changes" if $changes ne '';
+  my ($ref) = slurp('docs/reference-build.sha256') =~ /\A([0-9a-f]{64})  GWBASIC\.EXE$/m
+    or die "check-dist: docs/reference-build.sha256: no SHA-256 of GWBASIC.EXE\n";
+  push @bad, "release: $exe is not the reference build, $ref" unless sha256_hex(slurp($exe)) eq $ref;
+}
+
+my %expect = (
+  'GWBASIC/GWBASIC.EXE' => slurp($exe),
+  'GWBASIC/GWBASIC.LIC' => plain(slurp('LICENSE')),
+);
+if(-f "$dir/$pkg" and my $entries = entries("$dir/$pkg")) {
+  my @names = map { $_->{name} } @$entries;
+  my @files = map { "GWBASIC/$_" } qw( GWBASIC.EXE GWBASIC.LIC LICENSE.TXT README.TXT );
+  push @bad, "$pkg: holds " . (@names ? "@names" : 'nothing') . ", not @files" unless "@names" eq "@files";
+  for my $e (@$entries) {
+    my ($name, $data) = @$e{qw( name data )};
+    my $where = "$pkg: $name";
+    push @bad, "$where: not one directory, an 8.3 name in capitals, and an 8.3 file name in capitals"
+      unless $name =~ m{\A[A-Z0-9_]{1,8}/[A-Z0-9_]{1,8}(?:\.[A-Z0-9_]{1,3})?\z};
+    if($name =~ /\.EXE\z/) {
+      push @bad, "$where: not $exe" unless $data eq $expect{$name};
+      next;
+    }
+    push @bad, "$where: not ASCII" if $data =~ /[^\x00-\x7F]/;
+    push @bad, "$where: a line not ended by CR LF" if $data =~ /(?<!\r)\n|\r(?!\n)/ || $data !~ /\r\n\z/;
+    push @bad, "$where: a line longer than 79 characters"
+      if $name eq 'GWBASIC/README.TXT' && grep { length > 79 } split /\r\n/, $data;
+    my $text = plain($data);
+    if(exists $expect{$name}) {
+      push @bad, "$where: not LICENSE" unless $text eq $expect{$name};
+    }
+    elsif($name eq 'GWBASIC/LICENSE.TXT') {
+      for my $f (qw( NOTICE LICENSE upstream/LICENSE )) {
+        push @bad, "$where: does not hold $f" unless index($text, plain(slurp($f))) >= 0;
+      }
+    }
+    elsif($name eq 'GWBASIC/README.TXT') {
+      my $readme = plain(slurp('dist/README.TXT') =~ s/\@VERSION\@/$version/gr);
+      my @ok = ($commit, $release ? () : "$commit, with changes it does not hold");
+      push @bad, "$where: not dist/README.TXT for $version and HEAD, $commit" . ($release ? ' with no changes' : '')
+        unless grep { $text eq $readme =~ s/\@COMMIT\@/$_/r } @ok;
+    }
+  }
+}
+
+# The source: git's files at HEAD, each compared with its blob, read
+# through one git cat-file.
+if(-f "$dir/$src" and my $entries = entries("$dir/$src")) {
+  my @tracked = grep { length } split /\0/, git('ls-tree', '-r', '-z', '--name-only', 'HEAD');
+  my @names = map { $_->{name} } @$entries;
+  my @want = map { "gwbasic-$version/$_" } @tracked;
+  push @bad, "$src: does not hold every file git tracks, in git's order, and only those" unless "@names" eq "@want";
+  my %data = map { $_->{name} => $_->{data} } @$entries;
+  my $pid = open2(my $from, my $to, 'git', 'cat-file', '--batch');
+  binmode $_ for $from, $to;
+  for my $path (@tracked) {
+    print $to "HEAD:$path\n";
+    $to->flush;
+    my $head = <$from> // die "check-dist: git cat-file: no answer for $path\n";
+    my ($size) = $head =~ /\A[0-9a-f]+ blob (\d+)\n\z/ or die "check-dist: git cat-file: $head";
+    read($from, my $blob, $size) == $size or die "check-dist: git cat-file: $path cut short\n";
+    read($from, my $nl, 1);
+    my $name = "gwbasic-$version/$path";
+    push @bad, "$src: $name: not git's blob at HEAD" if exists $data{$name} && $data{$name} ne $blob;
+  }
+  close $to;
+  waitpid $pid, 0;
+}
+
+if(@bad) { say STDERR for @bad; exit 1 }
+say "$dir: $pkg (GWBASIC.EXE, GWBASIC.LIC, LICENSE.TXT, README.TXT) and $src are as they should be"
+  . ($release ? ', and are HEAD\'s and the reference build\'s, to release' : '');

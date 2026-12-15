@@ -2,8 +2,8 @@
 #
 # Needs Perl 5.42 as `perl` on PATH, plus a C compiler, make, git, curl and
 # xz to fetch and build GR-DOS's pinned JWasm and Open Watcom into
-# build/tools. The checkout's path must not contain spaces or other
-# characters that make or the shell treat specially.
+# build/tools; make dist needs zip. The checkout's path must not contain
+# spaces or other characters that make or the shell treat specially.
 #
 #   make                 prepare the tree, assemble every module, write
 #                        docs/symbols.md, and link build/GWBASIC.EXE
@@ -15,7 +15,13 @@
 #                        (scripts/run-tests)
 #   make harness-test    check the harness fails as it should, on tests/harness
 #                        (scripts/harness-test)
-#   make test            all four: smoke, oem-test, run-tests, harness-test
+#   make dist            build/dist: the release files, gwbasic-VERSION-dos.zip
+#                        (GWBASIC\ for GR-DOS's C:\LANG) with its .sha256, and
+#                        gwbasic-VERSION-src.zip (scripts/dist)
+#   make test-dist       make dist, check it (scripts/check-dist), and run
+#                        tests/bas with the package installed in C:\LANG
+#   make test            all five: smoke, oem-test, run-tests, harness-test,
+#                        test-dist
 #   make unit            run the tests in t/
 #   make check           run the tests in t/; check upstream/, that each test
 #                        docs/features.md names exists and uses its row's
@@ -47,9 +53,11 @@ DOSTESTS := build/tests
 MASM     := build/masm
 CHK8086  := build/8086
 TOOLS    := build/tools.env
+DIST     := build/dist
+VERSION  := $(shell cat VERSION)
 JWFLAGS  := -q -Zm -Zj -fpc
 
-.PHONY: all prepare analysis symbols gwbasic smoke oem-test run-tests harness-test check test unit check-upstream check-features \
+.PHONY: all prepare analysis symbols gwbasic smoke oem-test run-tests harness-test dist test-dist check test unit check-upstream check-features \
         check-determinism check-identity check-8086 \
         check-prepare check-symbols golden reference check-reference \
         smoke-reference clean FORCE
@@ -155,6 +163,17 @@ run-tests: $(EXE)
 harness-test: $(EXE)
 	scripts/harness-test $(EXE) tests/harness build/harness-test
 
+# The release files (M4): the DOS package for GR-DOS's C:\LANG, its
+# SHA-256 and the source. Phony: they name the commit, which make cannot see.
+dist: $(EXE)
+	scripts/dist $(EXE) $(DIST)
+
+# The package as released: checked, then installed in C:\LANG\GWBASIC and
+# run by its full name, through the whole corpus.
+test-dist: dist
+	scripts/check-dist $(EXE) $(DIST)
+	scripts/run-tests $(DIST)/gwbasic-$(VERSION)-dos.zip tests/bas build/run-package
+
 symbols: docs/symbols.md
 
 docs/symbols.md: $(OBJ)/.stamp scripts/symbol-report
@@ -164,7 +183,7 @@ docs/symbols.md: $(OBJ)/.stamp scripts/symbol-report
 check: unit check-upstream check-features check-prepare check-symbols check-determinism check-identity check-8086
 
 # Everything that runs GW-BASIC under GR-DOS in QEMU.
-test: smoke oem-test run-tests harness-test
+test: smoke oem-test run-tests harness-test test-dist
 
 unit:
 	prove t
@@ -225,4 +244,4 @@ clean:
 	rm -rf $(SRC) $(OBJ) $(OEMOBJ) $(MASM) $(TOOLS) build/symbols.md build/*-undefined.txt \
 	  build/prepared.sha256 build/link-compare $(EXE) build/GWBASIC.MAP build/smoke \
 	  build/smoke-masm $(DOSTESTS) build/oem-test build/run-tests build/harness-test $(CHK8086) \
-	  build/determinism build/determinism-masm
+	  build/determinism build/determinism-masm $(DIST) build/run-package
