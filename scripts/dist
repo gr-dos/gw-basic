@@ -1,0 +1,127 @@
+#!/usr/bin/env perl
+
+use 5.042;
+use warnings;
+use FindBin;
+use lib "$FindBin::Bin/lib";
+use Digest::SHA qw( sha256_hex );
+use OutDir qw( reset_outdir );
+
+# ABSTRACT: Make the release files: the DOS package, its SHA-256 and the source
+
+=head1 SYNOPSIS
+
+ scripts/dist GWBASIC.EXE OUTDIR    (e.g. build/GWBASIC.EXE build/dist)
+
+=head1 DESCRIPTION
+
+Run from the checkout. Writes, in OUTDIR, for the version in F<VERSION>:
+
+=over
+
+=item F<gwbasic-VERSION-dos.zip>
+
+The DOS package, as GR-DOS takes a language (its F<docs/lang.md>): one
+directory, F<GWBASIC>, to unzip into F<C:\LANG>, holding
+
+ GWBASIC/GWBASIC.EXE   the interpreter, GWBASIC.EXE as given
+ GWBASIC/GWBASIC.LIC   LICENSE alone, gw-basic's license, the file
+                       GR-DOS's license-file= checks is the repository's
+ GWBASIC/LICENSE.TXT   every notice GWBASIC.EXE needs: NOTICE, LICENSE
+                       and upstream/LICENSE (Microsoft's)
+ GWBASIC/README.TXT    dist/README.TXT, with the version and commit
+
+in DOS text (CR LF), each line's trailing white space and the files'
+own line ends aside.
+
+=item F<gwbasic-VERSION-dos.zip.sha256>
+
+Its SHA-256, as C<sha256sum> writes it.
+
+=item F<gwbasic-VERSION-src.zip>
+
+The source: every file git tracks at C<HEAD>, under F<gwbasic-VERSION/>
+(C<git archive>).
+
+=back
+
+The zips are the same bytes every time from the same commit and
+GWBASIC.EXE: the package's files have the commit's time, in UTC, and no
+extra attributes, and C<git archive> takes the commit's time too. The
+README names the commit, and says when the tree had changes it does not
+hold. C<scripts/check-dist> checks the result. Needs C<zip> and git.
+
+=cut
+
+die "usage: $0 GWBASIC.EXE OUTDIR\n" unless @ARGV == 2;
+my ($exe, $outdir) = @ARGV;
+-f $exe or die "dist: $exe: not found\n";
+
+sub slurp ($path) {
+  open my $fh, '<:raw', $path or die "dist: $path: $!\n";
+  local $/;
+  return scalar <$fh>;
+}
+
+sub spew ($path, $data) {
+  open my $fh, '>:raw', $path or die "dist: $path: $!\n";
+  print $fh $data or die "dist: $path: $!\n";
+  close $fh or die "dist: $path: $!\n";
+}
+
+sub must (@cmd) { system(@cmd) == 0 or die "dist: failed: @cmd\n" }
+
+sub git (@args) {
+  open my $fh, '-|', 'git', @args or die "dist: git: $!\n";
+  my $out = do { local $/; <$fh> } // '';
+  close $fh or die "dist: git @args failed\n";
+  chomp $out;
+  return $out;
+}
+
+# Text as DOS holds it: CR LF line ends, nothing at a line's end.
+sub dos ($text) {
+  $text =~ s/\r//g;
+  $text =~ s/[ \t]+$//mg;
+  $text .= "\n" unless $text =~ /\n\z/;
+  return $text =~ s/\n/\r\n/gr;
+}
+
+my $version = slurp('VERSION') =~ s/\s+\z//r;
+$version =~ /\A\d+\.\d\d\z/ or die "dist: VERSION: '$version' is not a version such as 0.01\n";
+my $commit = git('rev-parse', 'HEAD');
+my $dirty = git('status', '--porcelain', '--untracked-files=no') ne '';
+# Every time in the zips is the commit's, in UTC, wherever this runs.
+$ENV{TZ} = 'UTC';
+my $stamp = git('log', '-1', '--format=%cd', '--date=format-local:%Y%m%d%H%M.%S');
+
+my $out = reset_outdir($outdir, 'dist');
+my $pkg = "$out/zip/GWBASIC";
+mkdir "$out/zip" or die "dist: $out/zip: $!\n";
+mkdir $pkg or die "dist: $pkg: $!\n";
+
+my $rule = '=' x 72;
+my $part = sub ($title, $path) { "\n$rule\n$title\n$rule\n\n" . (slurp($path) =~ s/\r//gr) };
+spew("$pkg/GWBASIC.EXE", slurp($exe));
+spew("$pkg/GWBASIC.LIC", dos(slurp('LICENSE')));
+spew("$pkg/LICENSE.TXT", dos(join '',
+  "GW-BASIC $version for GR-DOS: license notices for GWBASIC.EXE\n",
+  "\nGWBASIC.EXE is built from Microsoft's GW-BASIC source and gw-basic's\n",
+  "own screen, keyboard and device layer. Their notices follow.\n",
+  $part->('gw-basic (https://github.com/gr-dos/gw-basic): NOTICE', 'NOTICE'),
+  $part->('gw-basic: LICENSE', 'LICENSE'),
+  $part->("Microsoft's GW-BASIC (https://github.com/microsoft/GW-BASIC): LICENSE", 'upstream/LICENSE')));
+my $readme = slurp('dist/README.TXT') =~ s/\@VERSION\@/$version/gr;
+$readme =~ s/\@COMMIT\@/$dirty ? "$commit, with changes it does not hold" : $commit/ge;
+$readme =~ /\@[A-Z]+\@/ and die "dist: dist/README.TXT: $& is not filled in\n";
+spew("$pkg/README.TXT", dos($readme));
+
+my @files = map { "GWBASIC/$_" } qw( GWBASIC.EXE GWBASIC.LIC LICENSE.TXT README.TXT );
+must('touch', '-t', $stamp, map { "$out/zip/$_" } @files);
+chmod 0644, map { "$out/zip/$_" } @files or die "dist: chmod: $!\n";
+my $zip = "gwbasic-$version-dos.zip";
+must('sh', '-c', 'cd "$1" && shift && zip -q -X -D "$@"', 'sh', "$out/zip", "../$zip", @files);
+spew("$out/$zip.sha256", sha256_hex(slurp("$out/$zip")) . "  $zip\n");
+must('rm', '-r', "$out/zip");
+must('git', 'archive', '--format=zip', "--prefix=gwbasic-$version/", '-o', "$out/gwbasic-$version-src.zip", 'HEAD');
+say "dist: $out: gwbasic-$version-dos.zip and its .sha256, gwbasic-$version-src.zip";
