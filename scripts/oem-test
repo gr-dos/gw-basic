@@ -53,13 +53,16 @@ COM ports the layer lacks;
 =item * C<SCREEN 1> and back to C<SCREEN 0>: the editor in 40 columns
 drawn as pixels, read back from the graphics screen, and then in text again;
 
-=item * C<SAVE> of a program that prints a line and ends in C<SYSTEM>;
-
 =item * C<SYSTEM>, which must return to DOS with the cursor shape DOS had;
 
-=item * that program, run from DOS as C<GWBASIC RANSYS>: it never waits for
-a key, and DOS's prompt must still come below its output, not over the
-banner at the top of the screen.
+=item * programs that end in C<SYSTEM> without waiting for a key, each run
+from a batch file as C<GWBASIC NAME> and followed by C<ECHO AFTER>: DOS
+must go on from the cell BASIC would write next, with the banner
+intact, after C<PRINT>, after C<PRINT ...;> on the same line, at
+C<LOCATE>'s cell, after scrolling output, and after a full line (whose
+column is one past the edge) at the start of the next line, scrolling at
+the bottom with C<KEY OFF>; and from C<SCREEN 1>, on a cleared 80x25
+text screen. Each must leave video mode 3 and DOS's cursor shape.
 
 =back
 
@@ -77,7 +80,44 @@ my ($exe, $scrollt, $grpt, $out) = @ARGV;
 -f $_ or die "$_: not found\n" for $exe, $scrollt, $grpt;
 $out = reset_outdir($out, 'oem-test');
 
-my $vm = boot_grdos($out, $exe, $scrollt, $grpt);
+# Programs that end in SYSTEM without waiting for a key, so that the
+# BIOS cursor is only where OSTERM puts it: each is NAME.BAS, run by
+# TNAME.BAT as GWBASIC NAME, which then ECHOes AFTER, and DOS's prompt
+# follows. AFTER must start at the cell BASIC would write next: after the
+# line PRINT ended; on the same line after PRINT ...; at LOCATE's cell;
+# and after a full line, which leaves the editor's column one past the
+# edge, at the start of the next line, not over the line's last
+# character, scrolling the screen when it is the last row. From SCREEN 1
+# the screen is 80x25 text again, cleared, AFTER at the top. Each is
+# [ name, program lines, the screen as a pattern ].
+my $banner = "GW-BASIC for GR-DOS\n\\(C\\) Copyright Microsoft 1982\n\\d+ Bytes free\n";
+my $prompt = '\nB:\\\\>(?:\n|\z)';
+my @EXITS = (
+  [ 'NL', [ 'PRINT "RAN"' ], "\\A${banner}RAN\nAFTER$prompt" ],
+  [ 'SEMI', [ 'PRINT "SEMI";' ], "\\A${banner}SEMIAFTER$prompt" ],
+  [ 'FULL', [ 'PRINT STRING$(80,"F");' ], "\\A${banner}F{80}\nAFTER$prompt" ],
+  [ 'LOC', [ 'CLS:LOCATE 5,10:PRINT "X";' ], "\\A\n{4} {9}XAFTER$prompt" ],
+  [ 'SCROLL', [ 'FOR I=1 TO 40:PRINT I:NEXT' ], "^ 39\n 40\nAFTER$prompt" ],
+  [ 'BOTTOM', [ 'KEY OFF:CLS:FOR I=1 TO 24:PRINT I:NEXT', 'PRINT STRING$(80,"B");' ],
+    "^ 23\n 24\nB{80}\nAFTER$prompt" ],
+  [ 'GRAPH', [ 'SCREEN 1:PRINT "G"' ], "\\AAFTER$prompt" ],
+);
+my @exit_files;
+for my $c (@EXITS) {
+  my ($name, $lines) = @$c;
+  my $i = 0;
+  spew("$out/$name.BAS", join '', map({ ($i += 10) . " $_\r\n" } @$lines, 'SYSTEM'));
+  spew("$out/T$name.BAT", "\@ECHO OFF\r\nGWBASIC $name\r\nECHO AFTER\r\n");
+  push @exit_files, "$out/$name.BAS", "$out/T$name.BAT";
+}
+
+sub spew ($path, $data) {
+  open my $fh, '>', $path or die "$path: $!\n";
+  print $fh $data or die;
+  close $fh or die "$path: $!\n";
+}
+
+my $vm = boot_grdos($out, $exe, $scrollt, $grpt, @exit_files);
 my $keys = qr/^1LIST +2RUN\b.*0SCREEN$/;   # the function key line
 
 # Wait until the screen starts with LINES, exactly; return the screen.
@@ -94,6 +134,20 @@ sub cls () {
 }
 
 my $shape;    # the cursor shape at the DOS prompt
+
+# An exit case (EXITS): from the DOS prompt, run its batch file, wait for
+# the screen it must leave, and check that DOS has 80x25 text and its
+# cursor shape back.
+sub exit_case ($c) {
+  my ($name, undef, $pattern) = @$c;
+  $vm->type("T$name\n");
+  my $s = $vm->wait_for(qr/$pattern/m, 30);
+  my $mode = ord $vm->peek(0x449, 1);
+  $mode == 3 or die "exit-$name: video mode $mode after SYSTEM, not 3\n";
+  my $now = $vm->peek(0x460, 2);
+  $now eq $shape or die sprintf "exit-$name: cursor shape %s, not %s\n", unpack('H*', $now), unpack('H*', $shape);
+  return $s;
+}
 my @cases = (
   [ 'boot' => sub {
     $vm->wait_for(qr/^A:\\>/m, 60);
@@ -204,11 +258,6 @@ my @cases = (
     $s = top('Ok', 'PRINT 3+3', ' 6', 'Ok');
     (split /\n/, $s)[24] =~ $keys or die "SCREEN 0: no 80-column key line:\n$s\n";
   } ],
-  [ 'SAVE' => sub {
-    cls();
-    $vm->type("NEW\n10 PRINT \"RAN\"\n20 SYSTEM\nSAVE \"RANSYS\"\n");
-    top('Ok', 'NEW', 'Ok', '10 PRINT "RAN"', '20 SYSTEM', 'SAVE "RANSYS"', 'Ok');
-  } ],
   [ 'SYSTEM' => sub {
     $vm->type("SYSTEM\n");
     my $s = $vm->wait_for(qr/^SYSTEM\n(?:\n)*B:\\>$/m, 10);
@@ -218,18 +267,10 @@ my @cases = (
       or die sprintf "SYSTEM: cursor shape %s, not %s as DOS had it\n", unpack('H*', $now), unpack('H*', $shape);
     $s;
   } ],
-  # A program that ends in SYSTEM, never waiting for a key: DOS's prompt
-  # must come below what it wrote, not over GW-BASIC's banner at the top,
-  # where the BIOS cursor was left before OSTERM put it at the editor's.
-  [ 'program-SYSTEM' => sub {
-    $vm->type("GWBASIC RANSYS\n");
-    my $s = $vm->wait_for(qr/^RAN\n(?:\n)*B:\\>$/m, 30);
-    my ($before) = $s =~ /\A(.*?)^RAN$/ms;
-    $before !~ /^B:\\>/m && $before =~ /\S/ or die "program-SYSTEM: DOS's prompt is not below the program's output:\n$s\n";
-    my $now = $vm->peek(0x460, 2);
-    $now eq $shape or die sprintf "program-SYSTEM: cursor shape %s, not %s\n", unpack('H*', $now), unpack('H*', $shape);
-    $s;
-  } ],
+  # Programs that end in SYSTEM without waiting for a key, each run from
+  # a batch file (EXITS, above) that then ECHOes AFTER: DOS must go on
+  # from the cell BASIC would write next (see exit_case).
+  map({ my $c = $_; [ "exit-$c->[0]" => sub { exit_case($c) } ] } @EXITS),
 );
 
 my $n = 0;
