@@ -7,7 +7,7 @@ use lib "$FindBin::Bin/lib";
 use File::Basename qw( basename );
 use DosVM;
 use GrDos qw( test_floppy hd_image hd_files save_screen @HD_CHS );
-use Harness qw( run_bat run_id watch );
+use Harness qw( dos_program run_bat run_id watch );
 use OutDir qw( reset_outdir );
 use Snap qw( check_screens );
 
@@ -28,7 +28,9 @@ QEMU boots a test-only copy of GR-DOS's pinned floppy as A:
 (C<test_floppy>), whose F<AUTOEXEC.BAT> runs F<C:\RUN.BAT>. C: is a hard
 disk image (C<hd_image>) holding GWBASIC.EXE, F<RUN.BAT>
 (C<scripts/lib/Harness.pm>), and for each test a directory F<C:\T\NAME>
-with F<NAME.BAS>, with CR LF line ends, and its fixtures, read-only.
+with F<NAME.BAS>, with CR LF line ends, and its fixtures, read-only
+(those named F<*.BAS>, programs it loads, with CR LF line ends too, unless
+saved tokenised or protected: C<dos_program> in F<Harness.pm>).
 F<RUN.BAT> runs each test in its directory and sends its result file to
 COM1 through DOS, between markers that hold this run's id. Nobody types
 while the tests pass: the run is over when the C<DONE> marker arrives on
@@ -118,9 +120,19 @@ mkdir "$out/c" or die "$out/c: $!\n";
 spew("$out/c/RUN.BAT", run_bat($id, @names));
 my @files = ([ 'GWBASIC.EXE' => $exe ], [ 'RUN.BAT' => "$out/c/RUN.BAT" ]);
 for my $n (@names) {
-  spew("$out/c/$n.BAS", slurp("$tests/$n.BAS") =~ s/\r?\n/\r\n/gr);
+  spew("$out/c/$n.BAS", dos_program(slurp("$tests/$n.BAS")));
   push @files, [ "T/$n/$n.BAS" => "$out/c/$n.BAS" ];
-  push @files, map { [ "T/$n/$_->[0]" => $_->[1], readonly => 1 ] } ($fixtures{$n} // [])->@*;
+  my $dir = "$out/c/$n";
+  mkdir $dir or die "$dir: $!\n";
+  for my $f (($fixtures{$n} // [])->@*) {
+    my($name, $path) = @$f;
+    # A program the test loads, as DOS holds it (dos_program).
+    if($name =~ /\.BAS\z/) {
+      spew("$dir/$name", dos_program(slurp($path)));
+      $path = "$dir/$name";
+    }
+    push @files, [ "T/$n/$name" => $path, readonly => 1 ];
+  }
 }
 my $floppy = test_floppy("$out/a.img", 'C:\RUN');
 my $hd = hd_image("$out/c.img", @files);

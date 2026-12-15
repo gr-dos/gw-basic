@@ -53,17 +53,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends qemu-system-x86 mtools
 
-      - name: Smoke test
-        run: make smoke
-
-      - name: OEM tests
-        run: make oem-test
-
-      - name: Harness tests
-        run: make run-tests
-
-      - name: Harness failure tests
-        run: make harness-test
+      # smoke, oem-test, run-tests and harness-test, under GR-DOS in QEMU.
+      - name: Test
+        run: make test
 
       - name: Screens and COM1
         if: always()

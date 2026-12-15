@@ -70,10 +70,10 @@ The MASM build exists only to prove the JWasm build correct. CI runs only the Li
 | --- | --- |
 | `upstream/` | Microsoft source at `edf82c2`, byte for byte, with its `LICENSE`; commit and tree hashes in `docs/provenance.md` |
 | `src/oem/` | Our OEM modules, MIT, with per-file headers |
-| `scripts/` | `prepare-tree`, `fetch-grdos`, `fetch-jwasm`, `fetch-watcom`, `tools-env`, `check-upstream`, `symbol-report`, `trial-link` (M0); `reference-build`, `link-compare`, `link-gwbasic`, `smoke-test`, `oem-test`, `fetch-grdos-image` (M1a); `run-tests`, `harness-test` (M1b); `check-8086`, `check-determinism` (M2) |
+| `scripts/` | `prepare-tree`, `fetch-grdos`, `fetch-jwasm`, `fetch-watcom`, `tools-env`, `check-upstream`, `symbol-report`, `trial-link` (M0); `reference-build`, `link-compare`, `link-gwbasic`, `smoke-test`, `oem-test`, `fetch-grdos-image` (M1a); `run-tests`, `harness-test` (M1b); `check-8086`, `check-determinism` (M2); `check-features` (M3) |
 | `tests/` | `oem/`: DOS programs that test one OEM module (M1a); `bas/`: `.BAS` tests with golden output, run by the harness (M1b), growing into the corpus (M3); `harness/`: tests that fail on purpose, to test the harness (M1b) |
-| `docs/` | `provenance.md`, `symbols.md` (M0); `oem-interface.md` (M1a); `reference-build.sha256`, `8086-allowlist.txt` (M2); feature matrix, dialect notes (later) |
-| `Makefile` | `make` builds `build/GWBASIC.EXE`, `make check` runs both reproducibility checks, `make test` runs QEMU, `make dist` makes the zip. For now `make test` runs `t/`, and the QEMU harness is `make run-tests`; M3 settles the names |
+| `docs/` | `provenance.md`, `symbols.md` (M0); `oem-interface.md` (M1a); `reference-build.sha256`, `8086-allowlist.txt` (M2); `features.md`, the feature matrix (M3); dialect notes (later) |
+| `Makefile` | `make` builds `build/GWBASIC.EXE`, `make check` runs both reproducibility checks, `make test` runs everything under QEMU (`smoke`, `oem-test`, `run-tests`, `harness-test`), `make unit` the Perl tests in `t/` (part of `make check`), `make dist` makes the zip |
 
 ### Reproducibility checks
 
@@ -238,6 +238,10 @@ One behaviour in the corpus differs from later GW-BASIC, and it is this source's
 
   The gate found 17 stores in our OEM layer that the assembler had padded with `NOP` (a byte variable defined further down); they now say `BYTE PTR`.
 
+**M1d status:** gate met. All 63 routines in `docs/symbols.md` are defined; the device ones are stubs, listed with what they answer in `docs/oem-interface.md` ("This build"): `SOUND`, `BEEP` and `PLAY` are silent but check their arguments, printers are Device Unavailable, and COM ports Device Timeout. Real sound, printer and serial output are not done.
+
+**M3 status:** the corpus is written; the gate waits on CI. `make test` runs everything that needs QEMU, and CI runs it. `tests/bas/` has a test for each group of `docs/features.md`, and `make check` checks the matrix (`scripts/check-features`): it holds every word and device upstream knows (IBMRES.ASM, GIOTBL.ASM), and each test it names uses its row's forms in code, not only in comments or strings, and not only inside a longer form (`PRINT` apart from `PRINT USING`). That shows a test uses each form, not that it checks its behaviour: that is for review. Each expected line was worked out by hand, from the documented behaviour or upstream's source, before the test was run. Where a run disagreed, the source decided which was wrong, and the test or its expectation was fixed. Nothing was copied from a run. Statements that end at `Ok` (`LIST`, `AUTO`, `EDIT`, `CONT`, `NEW`, ...) are tested by DIRECT, which types for itself: it puts soft keys in the BIOS's keyboard buffer and stops, so the host types nothing. A program that loads another (`CHAIN`, `RUN`, `LOAD`) gets it as a fixture named `*.BAS`, given CR LF line ends like the test itself, unless it was saved tokenised or protected; PROGFILE runs such programs made by hand from upstream's token tables and cipher (`tests/bas/PROGFILE.pl`), not saved by this build. With M5's 8088 in mind, the tests assume no AT: the keyboard buffer is found as a PC or XT BIOS has it when the AT's words for it are missing, ports are tested on the 8259 rather than the AT's CMOS, and CLOCK puts the date and time back. No GR-DOS kernel defect has turned up. `TIME$` can read back a hundredth early, but MS-DOS's own clock driver does that too (it truncates both ways), so the test allows for it.
+
 ## Decisions
 
 These were open questions, settled in review of [#2](https://github.com/gr-dos/gw-basic/pull/2):
@@ -252,4 +256,4 @@ These were open questions, settled in review of [#2](https://github.com/gr-dos/g
 - [x] ~~Do the `$` token and `DER` error symbols come from macros?~~ Yes, along with the RAM variables (M0, `docs/symbols.md`).
 - [x] ~~Where does the MASM 5.10 reference toolchain come from?~~ GR-DOS's vendored MS-DOS 4.00 tree (`v4.0/src/TOOLS`, MIT), fetched by `scripts/fetch-grdos` at the pinned commit and run under DOSBox-X as GR-DOS's `reference-build` does (M1a).
 - [ ] How should `RUN.BAT` start in tests: a test-only floppy copy, or booting the full distribution's HD image (see Disk layout)?
-- [ ] Which GR-DOS kernel gaps will GW-BASIC hit? M3 will show us; see Defect triage.
+- [ ] Which GR-DOS kernel gaps will GW-BASIC hit? M3 will show us; see Defect triage. The corpus has found none so far.

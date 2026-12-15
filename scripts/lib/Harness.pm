@@ -5,7 +5,7 @@ use warnings;
 use Exporter qw( import );
 use Time::HiRes ();
 
-our @EXPORT_OK = qw( run_bat results run_id watch );
+our @EXPORT_OK = qw( dos_program run_bat results run_id watch );
 
 # ABSTRACT: The DOS side of the test harness: RUN.BAT, what it sends to COM1, and watching it
 
@@ -83,6 +83,14 @@ is malformed, QEMU exits, or C<limit> seconds pass; C<stopped> says why.
 my $MARK = qr/GWB-[0-9A-F]{8}/;
 
 sub run_id () { sprintf 'GWB-%08X', int rand 2**32 }
+
+# A BASIC program as DOS should hold it: one saved as text gets CR LF line
+# ends; one saved tokenised (first byte FFh) or protected (FEh) is binary,
+# and is kept byte for byte.
+sub dos_program ($data) {
+  return $data if $data =~ /\A[\xFE\xFF]/;
+  return $data =~ s/\r?\n/\r\n/gr;
+}
 
 sub run_bat ($id, @names) {
   $id =~ /\A$MARK\z/ or die "run_bat: '$id' is not a run id\n";
