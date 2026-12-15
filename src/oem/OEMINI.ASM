@@ -35,7 +35,7 @@ SETCBF:	XOR	DX,DX
 SEGINI:	RET
 
 ; GWTERM: SYSTEM, just before returning to DOS. Gives DOS back a visible
-; cursor.
+; cursor, below what BASIC wrote.
 GWTERM:	JMP	OSTERM
 
 ; PEKFLT, POKFLT: PEEK and POKE ES:BX (POKE: ES:DX = AL) as normal: ZF
