@@ -5,7 +5,7 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib";
 use File::Basename qw( basename );
-use IO::Uncompress::Unzip qw( $UnzipError );
+use Zip qw( read_zip );
 use DosVM;
 use GrDos qw( test_floppy hd_image hd_files save_screen @HD_CHS );
 use Harness qw( dos_program run_bat run_id watch );
@@ -122,20 +122,14 @@ sub spew ($path, $data) {
 # The package's files, in DIR, as [ name, contents ]: one directory, 8.3
 # names in capitals, GWBASIC.EXE among them.
 sub read_package ($zip) {
-  my $z = IO::Uncompress::Unzip->new($zip, Transparent => 0) or die "$zip: not a zip: $UnzipError\n";
   my (%dirs, @files);
-  my $status = 1;
-  for(; $status > 0; $status = $z->nextStream) {
-    my $name = $z->getHeaderInfo->{Name};
+  for my $e (read_zip($zip)) {
+    my $name = $e->{name};
     my ($dir) = $name =~ m{\A([A-Z0-9_]{1,8})/[A-Z0-9_]{1,8}(?:\.[A-Z0-9_]{1,3})?\z}
       or die "$zip: $name: not one directory and an 8.3 upper-case file\n";
     $dirs{$dir}++;
-    my ($data, $n) = ('');
-    while(($n = $z->read(my $buf)) > 0) { $data .= $buf }
-    $n == 0 or die "$zip: $name: $UnzipError\n";
-    push @files, [ $name, $data ];
+    push @files, [ $name, $e->{data} ];
   }
-  $status == 0 or die "$zip: $UnzipError\n";
   my @dirs = keys %dirs;
   @dirs == 1 or die "$zip: not one directory\n";
   grep { $_->[0] eq "$dirs[0]/GWBASIC.EXE" } @files or die "$zip: no $dirs[0]/GWBASIC.EXE\n";

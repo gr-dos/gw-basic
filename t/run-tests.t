@@ -3,7 +3,6 @@ use warnings;
 use Test::More;
 use FindBin;
 use File::Temp qw( tempdir );
-use IO::Compress::Zip qw( $ZipError );
 use lib "$FindBin::Bin/lib";
 use Fake qw( write_file );
 
@@ -73,14 +72,10 @@ sub run_package ($entries) {
   write_file("$dir/t/$_", $ok{$_}) for sort keys %ok;
   my $zip = "$dir/gwbasic-0.01-dos.zip";
   if(ref $entries) {
-    my ($first, @rest) = sort keys %$entries;
-    my $z = IO::Compress::Zip->new($zip, Name => $first) or die $ZipError;
-    $z->print($entries->{$first});
-    for my $name (@rest) {
-      $z->newStream(Name => $name) or die $ZipError;
-      $z->print($entries->{$name});
-    }
-    $z->close or die $ZipError;
+    # Written by Info-ZIP, as scripts/dist writes the package.
+    write_file("$dir/z/$_", $entries->{$_}) for keys %$entries;
+    system('sh', '-c', 'cd "$1" && shift && zip -q -X -D "$@"', 'sh', "$dir/z", $zip, sort keys %$entries) == 0
+      or die "zip failed\n";
   }
   else { write_file($zip, $entries) }
   my $out = qx{"$^X" "$run" "$zip" "$dir/t" "$dir/out" 2>&1};
