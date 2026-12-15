@@ -55,6 +55,8 @@ sub zip_of ($zip, @e) {
 }
 
 my $pkg = "$co/build/dist/gwbasic-0.01-dos.zip";
+# A ZIP of nothing: its end record alone.
+my $EMPTY_ZIP = "PK\x05\x06" . "\x00" x 18;
 
 subtest 'the release files' => sub {
   my ($rc, $out) = dist();
@@ -145,15 +147,25 @@ subtest 'check-dist refuses' => sub {
         my $src = "$co/build/dist/gwbasic-0.01-src.zip";
         zip_of($src, map { [ $_->[0], $_->[0] =~ m{/NOTICE\z} ? "Not the NOTICE.\n" : $_->[1] ] } entries($src));
       }, undef, qr{src\.zip: gwbasic-0\.01/NOTICE: not git's blob at HEAD} ],
+    # An empty zip is plain and intact, just its end record: it must
+    # still be refused, for what it lacks, --release too.
+    [ 'an empty package', sub {
+        write_file($pkg, $EMPTY_ZIP);
+        write_file("$pkg.sha256", sha256_hex($EMPTY_ZIP) . "  gwbasic-0.01-dos.zip\n");
+      }, undef, qr{gwbasic-0\.01-dos\.zip: holds nothing, not GWBASIC/GWBASIC\.EXE}, 'release' ],
+    [ 'an empty source zip', sub { write_file("$co/build/dist/gwbasic-0.01-src.zip", $EMPTY_ZIP) }, undef,
+      qr/src\.zip: does not hold every file git tracks/, 'release' ],
   );
   for my $c (@cases) {
-    my ($what, $break, $exe, $why) = @$c;
-    my ($rc, $out) = dist();
-    $rc == 0 or die $out;
-    $break->();
-    ($rc, $out) = check($exe // 'GWBASIC.EXE');
-    is $rc, 1, "$what: fails";
-    like $out, $why, 'says so';
+    my ($what, $break, $exe, $why, $release) = @$c;
+    for my $opt ([], $release ? [ '--release' ] : ()) {
+      my ($rc, $out) = dist();
+      $rc == 0 or die $out;
+      $break->();
+      ($rc, $out) = check($exe // 'GWBASIC.EXE', @$opt);
+      is $rc, 1, "$what: fails" . (@$opt ? ' with --release' : '');
+      like $out, $why, 'says so';
+    }
   }
 };
 

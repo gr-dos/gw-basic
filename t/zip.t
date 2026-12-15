@@ -99,6 +99,7 @@ subtest 'a zip written as a stream' => sub {
   like attempt(read_file($path)), qr{A/ONE\.TXT: has a data descriptor}, 'refused: data descriptors';
 };
 
+is_deeply attempt("PK\x05\x06" . "\x00" x 18), [], 'a zip of nothing: no entries, not an error';
 like attempt(''), qr/too short/, 'empty: refused';
 like attempt('x' x 100), qr/no end record/, 'not a zip: refused';
 

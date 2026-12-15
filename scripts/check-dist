@@ -100,11 +100,12 @@ sub plain ($text) {
   return $text;
 }
 
-# A zip's entries, in order, or none if it is not plain and intact.
+# A zip's entries, in order, as an array (empty for an empty zip); or
+# undef, the failure noted, if it is not plain and intact.
 sub entries ($path) {
   my @e = eval { read_zip($path) };
-  push @bad, $@ =~ s/\n\z//r if $@;
-  return @e;
+  if($@) { push @bad, $@ =~ s/\n\z//r; return undef }
+  return \@e;
 }
 
 my $version = slurp('VERSION') =~ s/\s+\z//r;
@@ -134,12 +135,11 @@ my %expect = (
   'GWBASIC/GWBASIC.EXE' => slurp($exe),
   'GWBASIC/GWBASIC.LIC' => plain(slurp('LICENSE')),
 );
-if(-f "$dir/$pkg") {
-  my @e = entries("$dir/$pkg");
-  my @names = map { $_->{name} } @e;
+if(-f "$dir/$pkg" and my $entries = entries("$dir/$pkg")) {
+  my @names = map { $_->{name} } @$entries;
   my @files = map { "GWBASIC/$_" } qw( GWBASIC.EXE GWBASIC.LIC LICENSE.TXT README.TXT );
-  push @bad, "$pkg: holds @names, not @files" if @e && "@names" ne "@files";
-  for my $e (@e) {
+  push @bad, "$pkg: holds " . (@names ? "@names" : 'nothing') . ", not @files" unless "@names" eq "@files";
+  for my $e (@$entries) {
     my ($name, $data) = @$e{qw( name data )};
     my $where = "$pkg: $name";
     push @bad, "$where: not one directory, an 8.3 name in capitals, and an 8.3 file name in capitals"
@@ -172,13 +172,12 @@ if(-f "$dir/$pkg") {
 
 # The source: git's files at HEAD, each compared with its blob, read
 # through one git cat-file.
-if(-f "$dir/$src") {
-  my @e = entries("$dir/$src");
+if(-f "$dir/$src" and my $entries = entries("$dir/$src")) {
   my @tracked = grep { length } split /\0/, git('ls-tree', '-r', '-z', '--name-only', 'HEAD');
-  my @names = map { $_->{name} } @e;
+  my @names = map { $_->{name} } @$entries;
   my @want = map { "gwbasic-$version/$_" } @tracked;
-  push @bad, "$src: does not hold every file git tracks, in git's order, and only those" if @e && "@names" ne "@want";
-  my %data = map { $_->{name} => $_->{data} } @e;
+  push @bad, "$src: does not hold every file git tracks, in git's order, and only those" unless "@names" eq "@want";
+  my %data = map { $_->{name} => $_->{data} } @$entries;
   my $pid = open2(my $from, my $to, 'git', 'cat-file', '--batch');
   binmode $_ for $from, $to;
   for my $path (@tracked) {
