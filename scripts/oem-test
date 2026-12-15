@@ -53,7 +53,13 @@ COM ports the layer lacks;
 =item * C<SCREEN 1> and back to C<SCREEN 0>: the editor in 40 columns
 drawn as pixels, read back from the graphics screen, and then in text again;
 
-=item * C<SYSTEM>, which must return to DOS with the cursor shape DOS had.
+=item * C<SAVE> of a program that prints a line and ends in C<SYSTEM>;
+
+=item * C<SYSTEM>, which must return to DOS with the cursor shape DOS had;
+
+=item * that program, run from DOS as C<GWBASIC RANSYS>: it never waits for
+a key, and DOS's prompt must still come below its output, not over the
+banner at the top of the screen.
 
 =back
 
@@ -198,6 +204,11 @@ my @cases = (
     $s = top('Ok', 'PRINT 3+3', ' 6', 'Ok');
     (split /\n/, $s)[24] =~ $keys or die "SCREEN 0: no 80-column key line:\n$s\n";
   } ],
+  [ 'SAVE' => sub {
+    cls();
+    $vm->type("NEW\n10 PRINT \"RAN\"\n20 SYSTEM\nSAVE \"RANSYS\"\n");
+    top('Ok', 'NEW', 'Ok', '10 PRINT "RAN"', '20 SYSTEM', 'SAVE "RANSYS"', 'Ok');
+  } ],
   [ 'SYSTEM' => sub {
     $vm->type("SYSTEM\n");
     my $s = $vm->wait_for(qr/^SYSTEM\n(?:\n)*B:\\>$/m, 10);
@@ -205,6 +216,18 @@ my @cases = (
     my ($start) = unpack 'x C', $now;
     $now eq $shape && !($start & 0x20)
       or die sprintf "SYSTEM: cursor shape %s, not %s as DOS had it\n", unpack('H*', $now), unpack('H*', $shape);
+    $s;
+  } ],
+  # A program that ends in SYSTEM, never waiting for a key: DOS's prompt
+  # must come below what it wrote, not over GW-BASIC's banner at the top,
+  # where the BIOS cursor was left before OSTERM put it at the editor's.
+  [ 'program-SYSTEM' => sub {
+    $vm->type("GWBASIC RANSYS\n");
+    my $s = $vm->wait_for(qr/^RAN\n(?:\n)*B:\\>$/m, 30);
+    my ($before) = $s =~ /\A(.*?)^RAN$/ms;
+    $before !~ /^B:\\>/m && $before =~ /\S/ or die "program-SYSTEM: DOS's prompt is not below the program's output:\n$s\n";
+    my $now = $vm->peek(0x460, 2);
+    $now eq $shape or die sprintf "program-SYSTEM: cursor shape %s, not %s\n", unpack('H*', $now), unpack('H*', $shape);
     $s;
   } ],
 );
